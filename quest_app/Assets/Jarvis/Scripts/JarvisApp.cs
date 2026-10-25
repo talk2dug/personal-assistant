@@ -67,6 +67,7 @@ sticky note, a light, or Canvas for my latest work.
     RoverBuilder _rover;
     StudioBench _studio;
     AppUpdater _updater;
+    HeadsetRecorder _recorder;
     MatManager _mats;
     LampPins _lamps;
     float _nextBoardFetch;
@@ -81,6 +82,7 @@ sticky note, a light, or Canvas for my latest work.
         _mic.OnFrame = frame =>
         {
             if (_open) _link.SendAudio(frame);
+            _recorder?.PushMic(frame);
         };
         _link.OnMessage += HandleMessage;
         _link.OnSay += HandleSay;
@@ -227,6 +229,19 @@ sticky note, a light, or Canvas for my latest work.
         _updater.Http = () => Http;
         _updater.Token = () => Token;
         _updater.Status = s => orb.Status(s);
+        // Recording what he sees (HeadsetRecorder.cs): "start/stop recording", or wrist Record.
+        _recorder = gameObject.AddComponent<HeadsetRecorder>();
+        _recorder.head = orb.head;
+        _recorder.Http = () => Http;
+        _recorder.Token = () => Token;
+        _recorder.Status = s => orb.Status(s);
+        _recorder.PrivateOpen = () => media.PrivateUnlocked;
+        _recorder.NeedMic = on =>
+        {
+            if (on && Permission.HasUserAuthorizedPermission(Permission.Microphone)) _mic.Start();
+            else if (!on && !_open) _mic.Stop();
+        };
+        wrist.Items.Add(("Record", _recorder.Toggle));
         _day = gameObject.AddComponent<DayWall>();
         _day.head = orb.head;
         _day.Http = () => Http;
@@ -250,6 +265,7 @@ sticky note, a light, or Canvas for my latest work.
             Permission.RequestUserPermission(Permission.Microphone);
         yield return EnsurePaired();
         _updater.Begin();
+        _recorder.Begin();
         StartCoroutine(StayConnected());
     }
 
@@ -482,6 +498,8 @@ sticky note, a light, or Canvas for my latest work.
             case "studio_open": _studio.Open(); break;
             case "studio_close": _studio.Close(); break;
             case "app_update": _updater.UpdateNow(); break;
+            case "record_start": _recorder.StartRecording(); break;
+            case "record_stop": _recorder.StopRecording(); break;
             case "keyboard_show":
                 if (_browser.Visible) _browser.OpenKeyboard();
                 else if (desktop.Visible) desktop.OpenKeyboard();
@@ -619,7 +637,7 @@ sticky note, a light, or Canvas for my latest work.
     void StopListening()
     {
         _open = false;
-        _mic.Stop();
+        if (!_recorder.Recording) _mic.Stop();           // a recording keeps his voice
         board.SetTalking(false);
     }
 

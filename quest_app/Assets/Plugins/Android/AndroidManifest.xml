@@ -9,6 +9,9 @@
       </intent-filter>
       <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
     </activity>
+    <!-- Recording what he sees (JarvisRecorder.java): consent prompt + the capture service. -->
+    <activity android:name="com.swayze.jarvis.JarvisCaptureActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false" android:excludeFromRecents="true" />
+    <service android:name="com.swayze.jarvis.JarvisRecorderService" android:foregroundServiceType="mediaProjection" android:exported="false" />
     <meta-data android:name="unityplayer.SkipPermissionsDialog" android:value="false" />
     <meta-data android:name="com.oculus.handtracking.frequency" android:value="LOW" />
     <meta-data android:name="com.oculus.ossplash.background" android:value="black" />

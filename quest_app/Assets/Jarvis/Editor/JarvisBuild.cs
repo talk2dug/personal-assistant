@@ -260,6 +260,9 @@ public class JarvisManifest : IPostGenerateGradleAndroidProject
         "android.permission.REORDER_TASKS",                // "back to Jarvis" from an app window
         "android.permission.REQUEST_INSTALL_PACKAGES",     // over-the-air updates (AppUpdater.cs)
         "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
+        "android.permission.FOREGROUND_SERVICE",             // recording what he sees (JarvisRecorder.java)
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
+        "android.permission.POST_NOTIFICATIONS",
     };
 
     public void OnPostGenerateGradleAndroidProject(string path)

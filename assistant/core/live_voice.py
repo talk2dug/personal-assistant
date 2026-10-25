@@ -249,6 +249,10 @@ _COMMANDS = [
     ("doc_page", r"(?:go to |show me |turn to |open )?page (\d{1,4})", "Page {arg}."),
     ("doc_close", r"(?:close|hide|put away) (?:the |that |this )?(?:document|manual|diagram|drawing|datasheet|pdf|schematic)",
      "Closing it, sir."),
+    # Recording what he sees in the headset (HeadsetRecorder.cs; routes/headset_recordings.py).
+    ("record_start", r"(?:start|begin) (?:a |the )?(?:screen |video )?record(?:ing)?(?: (?:this|my (?:screen|view)|what i see))?|"
+                     r"record (?:this|my (?:screen|view)|what i(?:'m| am)? (?:see|seeing))", "Starting the recording, sir."),
+    ("record_stop", r"(?:stop|end|finish|save) (?:the )?(?:screen |video )?record(?:ing)?|stop recording", "Stopping the recording."),
     # Jarvis's movable keyboard for the browser / PC screen (JarvisKeyboard.cs).
     ("keyboard_show", r"(?:show|open|bring up|pull up|give me|hide|close) (?:me )?(?:the |a |my )?keyboard", "Keyboard."),
     # Over-the-air update of the headset app itself (AppUpdater.cs; routes/headset_app.py).

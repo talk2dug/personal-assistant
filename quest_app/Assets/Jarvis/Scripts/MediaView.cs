@@ -30,6 +30,7 @@ public class MediaView : MonoBehaviour
     Transform _root, _content, _tabs;
     TextMesh _heading;
     bool _unlocked;                                    // the private library is open on this headset
+    public bool PrivateUnlocked => _unlocked;
     readonly HashSet<string> _privateTabs = new HashSet<string>();
     int _taps;
     float _firstTap = -10f;

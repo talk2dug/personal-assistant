@@ -16,6 +16,7 @@ using UnityEngine;
 public class BrowserScreen : MonoBehaviour
 {
     public Transform head;
+    public JarvisKeyboard keyboard;
 
     public bool Visible => _root != null;
 
@@ -41,8 +42,6 @@ public class BrowserScreen : MonoBehaviour
     string _url;
     float _width = 1.6f, _nextState;
     Pose? _planted;
-    TouchScreenKeyboard _kb;
-    string _kbText = "";
     readonly ConcurrentQueue<Action> _main = new ConcurrentQueue<Action>();
 
     public void Open(string url)
@@ -184,28 +183,15 @@ public class BrowserScreen : MonoBehaviour
         Call("pointer", action, Mathf.Clamp01(uv.x), Mathf.Clamp01(1f - uv.y));
     }
 
-    void OpenKeyboard()
+    // Jarvis's own movable keyboard (JarvisKeyboard.cs); Android key codes for the special keys.
+    public void OpenKeyboard() => keyboard.Toggle(_root, "browser", s => Call("text", s), name =>
     {
-        _kbText = "";
-        _kb = TouchScreenKeyboard.Open("", TouchScreenKeyboardType.Default, false, false, false, false, "Type into the page");
-    }
-
-    /// The Quest keyboard edits a text box; whatever changed in it is replayed into the page.
-    void PumpKeyboard()
-    {
-        if (_kb == null) return;
-        var text = _kb.text ?? "";
-        if (text != _kbText)
+        var code = name switch
         {
-            var common = 0;
-            while (common < text.Length && common < _kbText.Length && text[common] == _kbText[common]) common++;
-            for (var k = 0; k < _kbText.Length - common; k++) Call("key", 67);           // KEYCODE_DEL
-            if (text.Length > common) Call("text", text.Substring(common));
-            _kbText = text;
-        }
-        if (_kb.status == TouchScreenKeyboard.Status.Done) Call("key", 66);              // KEYCODE_ENTER
-        if (_kb.status != TouchScreenKeyboard.Status.Visible) _kb = null;
-    }
+            "backspace" => 67, "enter" => 66, "tab" => 61, "esc" => 111, "left" => 21, "right" => 22, _ => 0,
+        };
+        if (code != 0) Call("key", code);
+    });
 
     void Update()
     {
@@ -216,7 +202,6 @@ public class BrowserScreen : MonoBehaviour
         }
         if (!Visible) return;
         if (!_attached) Attach();
-        PumpKeyboard();
         // A controller's thumbstick scrolls, as on the desktop.
         var stick = OVRInput.Get(OVRInput.Axis2D.SecondaryThumbstick).y + OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick).y;
         if (Mathf.Abs(stick) > 0.5f && Time.frameCount % 4 == 0) Call("scroll", 0.5f, 0.5f, stick > 0 ? 1f : -1f);
@@ -250,6 +235,7 @@ public class BrowserScreen : MonoBehaviour
         Destroy(_root.gameObject);
         _root = null;
         _overlay = null;
+        keyboard.CloseFor("browser");
     }
 
     /// Development: square the screen up to the headset's view (see DeskBoard.PlaceForView).

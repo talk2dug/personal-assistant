@@ -131,8 +131,13 @@ sticky note, a light, or Canvas for my latest work.
             _nextBoardFetch = 0f;
         };
         desk.OnStatus += s => orb.Status(s);
+        // One movable keyboard (JarvisKeyboard.cs) for the browser and the PC desktop.
+        var keyboard = gameObject.AddComponent<JarvisKeyboard>();
+        keyboard.head = orb.head;
+        desktop.keyboard = keyboard;
         _browser = gameObject.AddComponent<BrowserScreen>();
         _browser.head = orb.head;
+        _browser.keyboard = keyboard;
         media.Browser = _browser;
         // Left palm toward you: the main controls, wherever you are (WristMenu.cs).
         var wrist = gameObject.AddComponent<WristMenu>();
@@ -477,6 +482,11 @@ sticky note, a light, or Canvas for my latest work.
             case "studio_open": _studio.Open(); break;
             case "studio_close": _studio.Close(); break;
             case "app_update": _updater.UpdateNow(); break;
+            case "keyboard_show":
+                if (_browser.Visible) _browser.OpenKeyboard();
+                else if (desktop.Visible) desktop.OpenKeyboard();
+                else orb.Status("Open the browser or your PC screen first.");
+                break;
             case "rover_save": if (_rover.Visible) StartCoroutine(_rover.Save()); break;
             case "rover_bom": if (_rover.Visible) StartCoroutine(_rover.ShowBom()); break;
             case "grid_show": OpenGrid(); break;

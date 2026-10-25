@@ -249,6 +249,8 @@ _COMMANDS = [
     ("doc_page", r"(?:go to |show me |turn to |open )?page (\d{1,4})", "Page {arg}."),
     ("doc_close", r"(?:close|hide|put away) (?:the |that |this )?(?:document|manual|diagram|drawing|datasheet|pdf|schematic)",
      "Closing it, sir."),
+    # Jarvis's movable keyboard for the browser / PC screen (JarvisKeyboard.cs).
+    ("keyboard_show", r"(?:show|open|bring up|pull up|give me|hide|close) (?:me )?(?:the |a |my )?keyboard", "Keyboard."),
     # Over-the-air update of the headset app itself (AppUpdater.cs; routes/headset_app.py).
     ("app_update", r"(?:update|upgrade) (?:yourself|jarvis|the (?:headset )?app)(?: now)?|"
                    r"(?:install|get) (?:the )?(?:new|latest) (?:build|version|update)",

@@ -65,6 +65,7 @@ sticky note, a light, or Canvas for my latest work.
     MjpegView _camView;
     HeadGimbal _gimbal;
     RoverBuilder _rover;
+    StudioBench _studio;
     MatManager _mats;
     LampPins _lamps;
     float _nextBoardFetch;
@@ -201,6 +202,19 @@ sticky note, a light, or Canvas for my latest work.
         {
             if (_rover.Visible) _rover.Close();
             else _rover.Open();
+        }));
+        // The design studio bench (StudioBench.cs): wrist Studio, or "open the studio".
+        _studio = gameObject.AddComponent<StudioBench>();
+        _studio.head = orb.head;
+        _studio.input = input;
+        _studio.Http = () => Http;
+        _studio.Token = () => Token;
+        _studio.NearestMat = p => _mats.Nearest(p);
+        _studio.Desk = () => desk.Desk;
+        wrist.Items.Add(("Studio", () =>
+        {
+            if (_studio.Visible) _studio.Close();
+            else _studio.Open();
         }));
         _day = gameObject.AddComponent<DayWall>();
         _day.head = orb.head;
@@ -453,6 +467,8 @@ sticky note, a light, or Canvas for my latest work.
             case "pointers_on": input.RaysEnabled = true; break;
             case "rover_open": _rover.Open(); break;
             case "rover_close": _rover.Close(); break;
+            case "studio_open": _studio.Open(); break;
+            case "studio_close": _studio.Close(); break;
             case "rover_save": if (_rover.Visible) StartCoroutine(_rover.Save()); break;
             case "rover_bom": if (_rover.Visible) StartCoroutine(_rover.ShowBom()); break;
             case "grid_show": OpenGrid(); break;
@@ -651,6 +667,7 @@ sticky note, a light, or Canvas for my latest work.
         if (_testView && _docs.Visible && Time.frameCount % 30 == 0) _docs.PlaceForView();
         if (_testView && _models.Visible && Time.frameCount % 30 == 0) _models.PlaceForView();
         if (_testView && _rover.Visible && Time.frameCount % 30 == 0) _rover.PlaceForView();
+        if (_testView && _studio.Visible && Time.frameCount % 30 == 0) _studio.PlaceForView();
         if (_testView && media.Visible && !video.Visible && Time.frameCount % 30 == 0) media.PlaceForView();
         if ((board.Visible || _lamps.NeedsHome) && !string.IsNullOrEmpty(Token) && Time.time >= _nextBoardFetch)
         {

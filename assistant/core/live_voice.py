@@ -249,6 +249,9 @@ _COMMANDS = [
     ("doc_page", r"(?:go to |show me |turn to |open )?page (\d{1,4})", "Page {arg}."),
     ("doc_close", r"(?:close|hide|put away) (?:the |that |this )?(?:document|manual|diagram|drawing|datasheet|pdf|schematic)",
      "Closing it, sir."),
+    # The design studio bench (StudioBench.cs; core/studio*.py).
+    ("studio_open", r"(?:open|show|start|bring up|pull up) (?:up )?(?:the |my )?(?:design )?studio", "The studio's open, sir."),
+    ("studio_close", r"(?:close|hide|put away|shut) (?:down )?(?:the |my )?(?:design )?studio", "Studio closed, sir."),
     ("models_show",
      r"(?:show|open|bring up|pull up) (?:me )?(?:my |the )?(?:3d|three d) (?:models?|designs?|viewer)|"
      r"(?:show|open) (?:me )?(?:my |the )?(?:model|design) viewer",
@@ -468,8 +471,9 @@ class LiveSession:
     def __init__(self, *, transcribe, respond, synthesize, send_json, send_bytes, record, amend,
                  vad=None, end_silence_ms: int = END_SILENCE_MS, idle_timeout: float = IDLE_TIMEOUT_S,
                  clock=time.monotonic, pop_card=None, respond_private=None, private_mode=None,
-                 drain_commands=None):
+                 drain_commands=None, instant=None):
         self._transcribe = transcribe       # float32 samples -> text
+        self._instant = instant             # text -> spoken reply if it was an instant edit (studio), else None
         self._respond = respond             # (text, on_text, cancel, image_jpeg|None) -> reply text
         self._pop_card = pop_card           # () -> {"kind": ..., ...} staged by show_content, or None
         self._drain_commands = drain_commands   # () -> headset commands the brain queued (headset_command)
@@ -624,6 +628,15 @@ class LiveSession:
                 if command is not None:
                     await self._command(text, *command)
                     continue
+                if self._instant is not None:
+                    try:
+                        reply = await asyncio.get_running_loop().run_in_executor(None, self._instant, text)
+                    except Exception:  # noqa: BLE001
+                        logger.warning("live voice: instant handler failed", exc_info=True)
+                        reply = None
+                    if reply:
+                        await self._command(text, None, reply)
+                        continue
                 self._turn = turn = _Turn(text)
                 turn.task = asyncio.create_task(self._run_turn(turn))
             except Exception:  # noqa: BLE001
@@ -861,7 +874,8 @@ class LiveSession:
         """A headset command: the headset acts on it, Jarvis acknowledges in a few words, and
         the exchange is kept in the conversation like any other."""
         loop = asyncio.get_running_loop()
-        await self._send({"type": "command", "name": name})
+        if name:        # None: already done server-side (an instant studio edit) -- just acknowledge
+            await self._send({"type": "command", "name": name})
         try:
             await loop.run_in_executor(None, self._record, text, reply)
         except Exception:  # noqa: BLE001

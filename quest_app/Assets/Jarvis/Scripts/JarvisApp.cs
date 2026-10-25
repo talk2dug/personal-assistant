@@ -66,6 +66,7 @@ sticky note, a light, or Canvas for my latest work.
     HeadGimbal _gimbal;
     RoverBuilder _rover;
     StudioBench _studio;
+    AppUpdater _updater;
     MatManager _mats;
     LampPins _lamps;
     float _nextBoardFetch;
@@ -216,6 +217,11 @@ sticky note, a light, or Canvas for my latest work.
             if (_studio.Visible) _studio.Close();
             else _studio.Open();
         }));
+        // Over-the-air updates from Jarvis (AppUpdater.cs): on launch, and "update yourself".
+        _updater = gameObject.AddComponent<AppUpdater>();
+        _updater.Http = () => Http;
+        _updater.Token = () => Token;
+        _updater.Status = s => orb.Status(s);
         _day = gameObject.AddComponent<DayWall>();
         _day.head = orb.head;
         _day.Http = () => Http;
@@ -238,6 +244,7 @@ sticky note, a light, or Canvas for my latest work.
         if (!Permission.HasUserAuthorizedPermission(Permission.Microphone))
             Permission.RequestUserPermission(Permission.Microphone);
         yield return EnsurePaired();
+        _updater.Begin();
         StartCoroutine(StayConnected());
     }
 
@@ -469,6 +476,7 @@ sticky note, a light, or Canvas for my latest work.
             case "rover_close": _rover.Close(); break;
             case "studio_open": _studio.Open(); break;
             case "studio_close": _studio.Close(); break;
+            case "app_update": _updater.UpdateNow(); break;
             case "rover_save": if (_rover.Visible) StartCoroutine(_rover.Save()); break;
             case "rover_bom": if (_rover.Visible) StartCoroutine(_rover.ShowBom()); break;
             case "grid_show": OpenGrid(); break;

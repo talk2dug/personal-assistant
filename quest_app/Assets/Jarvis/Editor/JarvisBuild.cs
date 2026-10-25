@@ -197,17 +197,49 @@ public static class JarvisBuild
     {
         Directory.CreateDirectory(Path.GetDirectoryName(ApkPath));
         var dev = System.Environment.GetCommandLineArgs().Contains("-dev");
-        var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        // Every build gets a newer version code (minutes since 2026), which is how the headset's
+        // AppUpdater knows a build is new. Stamped for this build only, so ProjectSettings stays put.
+        var now = System.DateTime.UtcNow;
+        var code = (int)(now - new System.DateTime(2026, 1, 1, 0, 0, 0, System.DateTimeKind.Utc)).TotalMinutes;
+        var name = $"0.{now:yyMMdd}.{now:HHmm}";
+        var (oldCode, oldName) = (PlayerSettings.Android.bundleVersionCode, PlayerSettings.bundleVersion);
+        PlayerSettings.Android.bundleVersionCode = code;
+        PlayerSettings.bundleVersion = name;
+        File.Delete(ApkPath + ".json");                     // nothing is offered while a build is under way
+        BuildReport report;
+        try
         {
-            scenes = new[] { ScenePath },
-            locationPathName = ApkPath,
-            target = BuildTarget.Android,
-            options = dev ? BuildOptions.Development : BuildOptions.None,
-        });
+            report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = ApkPath,
+                target = BuildTarget.Android,
+                options = dev ? BuildOptions.Development : BuildOptions.None,
+            });
+        }
+        finally
+        {
+            PlayerSettings.Android.bundleVersionCode = oldCode;
+            PlayerSettings.bundleVersion = oldName;
+        }
         Debug.Log($"[JarvisBuild] {report.summary.result}: {report.summary.totalSize} bytes, " +
-                  $"{report.summary.totalErrors} errors, dev={dev}");
+                  $"{report.summary.totalErrors} errors, dev={dev}, version {name} ({code})");
         if (report.summary.result != BuildResult.Succeeded)
             EditorApplication.Exit(1);
+        WriteSidecar(code, name, dev, now);
+    }
+
+    /// jarvis.apk.json, read by Jarvis's /api/headset/app/latest. Written last, after the APK is whole.
+    static void WriteSidecar(int code, string name, bool dev, System.DateTime built)
+    {
+        string sha;
+        using (var hash = System.Security.Cryptography.SHA256.Create())
+        using (var f = File.OpenRead(ApkPath))
+            sha = System.BitConverter.ToString(hash.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+        var size = new FileInfo(ApkPath).Length;
+        File.WriteAllText(ApkPath + ".json",
+            $"{{\"version_code\": {code}, \"version_name\": \"{name}\", \"built\": \"{built:yyyy-MM-ddTHH:mm:ssZ}\", " +
+            $"\"size\": {size}, \"sha256\": \"{sha}\", \"dev\": {(dev ? "true" : "false")}}}");
     }
 }
 
@@ -226,6 +258,8 @@ public class JarvisManifest : IPostGenerateGradleAndroidProject
         "android.permission.CAMERA",                       // Phase 2: Jarvis's "look"
         "horizonos.permission.HEADSET_CAMERA",
         "android.permission.REORDER_TASKS",                // "back to Jarvis" from an app window
+        "android.permission.REQUEST_INSTALL_PACKAGES",     // over-the-air updates (AppUpdater.cs)
+        "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION",
     };
 
     public void OnPostGenerateGradleAndroidProject(string path)

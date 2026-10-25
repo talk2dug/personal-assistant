@@ -249,6 +249,10 @@ _COMMANDS = [
     ("doc_page", r"(?:go to |show me |turn to |open )?page (\d{1,4})", "Page {arg}."),
     ("doc_close", r"(?:close|hide|put away) (?:the |that |this )?(?:document|manual|diagram|drawing|datasheet|pdf|schematic)",
      "Closing it, sir."),
+    # Over-the-air update of the headset app itself (AppUpdater.cs; routes/headset_app.py).
+    ("app_update", r"(?:update|upgrade) (?:yourself|jarvis|the (?:headset )?app)(?: now)?|"
+                   r"(?:install|get) (?:the )?(?:new|latest) (?:build|version|update)",
+     "Checking for a new build, sir."),
     # The design studio bench (StudioBench.cs; core/studio*.py).
     ("studio_open", r"(?:open|show|start|bring up|pull up) (?:up )?(?:the |my )?(?:design )?studio", "The studio's open, sir."),
     ("studio_close", r"(?:close|hide|put away|shut) (?:down )?(?:the |my )?(?:design )?studio", "Studio closed, sir."),

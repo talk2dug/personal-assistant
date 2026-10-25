@@ -1,0 +1,25 @@
+# Unity-generated, machine-local or rebuildable
+/Library/
+/Temp/
+/Obj/
+/Build/
+/Builds/
+/Logs/
+/UserSettings/
+/MemoryCaptures/
+/.vs/
+/.vscode/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.booproj
+*.apk
+*.aab
+*.symbols.zip
+crashlytics-build.properties
+
+# never commit databases
+*.db
+*.db-*

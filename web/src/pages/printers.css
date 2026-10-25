@@ -1,0 +1,50 @@
+.prn-page { display: flex; flex-direction: column; gap: 16px; }
+.prn-intro { margin: 0; color: var(--text-dim); font-size: 13px; }
+.prn-intro.error { color: var(--red); }
+.prn-group { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--text-faint); font-weight: 500; }
+.prn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.prn-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.prn-card.offline { opacity: 0.55; }
+.prn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.prn-name { font-family: var(--font-display); font-size: 20px; color: var(--steel-bright); }
+.prn-sub { font-size: 11px; color: var(--text-faint); letter-spacing: 1px; }
+.prn-state { font-size: 12px; padding: 3px 9px; border-radius: 11px; border: 1px solid var(--border-dim); color: var(--text-dim); white-space: nowrap; }
+.prn-state.printing { color: var(--cyan-bright); border-color: var(--cyan-dim); }
+.prn-state.paused { color: var(--amber); border-color: var(--amber-dim); }
+.prn-state.finished { color: var(--cyan); border-color: var(--cyan-dim); }
+.prn-state.error { color: var(--red); border-color: var(--red-dim); }
+.prn-state.offline { color: var(--text-faint); }
+.prn-cam img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: var(--bg-inset); }
+.prn-file { font-family: var(--font-mono); font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prn-bar { height: 8px; border-radius: 4px; background: var(--bg-inset); overflow: hidden; }
+.prn-bar > span { display: block; height: 100%; background: var(--cyan); transition: width 0.6s; }
+.prn-row { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); font-family: var(--font-mono); }
+.prn-temps { color: var(--text-faint); }
+.prn-note { font-size: 12px; color: var(--text-faint); }
+.prn-actions { display: flex; gap: 8px; }
+.prn-btn {
+  min-height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg-inset); color: var(--text); font-size: 13px; cursor: pointer;
+}
+.prn-btn.danger { border-color: var(--red-dim); color: var(--red); }
+@media (max-width: 600px) { .prn-grid { grid-template-columns: 1fr; } }
+.prn-job { font-size: 13px; color: var(--text); }
+.prn-job span { color: var(--text-dim); }
+.prn-farm { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-dim); }
+.prn-farm select, .prn-add select, .prn-add input { min-height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border-dim); background: var(--bg-inset); color: var(--text); margin-left: 6px; }
+.prn-clear { color: var(--cyan-bright); font-size: 12px; }
+.prn-watch { font-size: 12px; color: var(--text-dim); border-left: 2px solid var(--border-dim); padding-left: 8px; }
+.prn-watch.acted { border-color: var(--amber-dim); }
+.prn-watch-label { color: var(--text-faint); letter-spacing: 1px; text-transform: uppercase; font-size: 10px; }
+.prn-watch-act { color: var(--amber); font-family: var(--font-mono); }
+.prn-queue { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.prn-add { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.prn-add input:first-child { flex: 1; min-width: 220px; margin-left: 0; }
+.prn-add input[type='number'] { width: 64px; }
+.prn-jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.prn-jobrow { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--text-dim); padding: 6px 0; border-bottom: 1px solid var(--border-dim); }
+.prn-jobname { color: var(--text); font-size: 13px; }
+.prn-jobstate { font-family: var(--font-mono); }
+.prn-jobrow.printing .prn-jobstate { color: var(--cyan-bright); }
+.prn-jobrow.failed .prn-jobstate, .prn-joberr { color: var(--red); }
+.prn-btn.small { min-height: 26px; padding: 0 10px; font-size: 12px; }

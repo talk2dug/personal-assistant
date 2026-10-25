@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP/ws is allowed to Jarvis's Tailscale address only; the WireGuard tunnel encrypts it.
+     Everything else stays HTTPS-only. Used via OVRProjectConfig.securityXmlPath (JarvisProjectSetup). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.111.112.87</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,505 @@
+"""The print farm: a queue of jobs spread across his five Kobra 3s.
+
+Jack, 2026-10-24: "At the end, I want a fully working print farm that will self adjust the
+prints as they are being printed." printers.py talks to each printer, print_watch.py watches
+and adjusts running prints; this is the part that turns "print the paint cube handle in PETG"
+into a print on whichever printer is free.
+
+A job goes: queued -> preparing (slice, upload, heat, home, wipe, level) -> printing -> done /
+failed / cancelled.
+
+THE BED. A printer only takes a job when he has said its bed is clear (the page's button, or
+"166 is clear"). Nothing can see whether last night's part is still sitting there, and starting
+a print on top of one wrecks the part, the nozzle and possibly the bed. Every printer starts
+NOT clear, and goes back to not clear the moment a job starts.
+
+THE FILAMENT. A printer takes jobs for the filament family it has loaded (set_material; seeded
+from the last file it printed). A job for PETG goes to a printer with PETG loaded and is
+sliced with that printer's exact profile (Rapid PETG vs PETG).
+
+SLICING is PrusaSlicer 2.9 (C:\\Tools\\PrusaSlicer) with print-station's Kobra profiles
+(print_profiles/, fixed: per-material pressure advance, TOTAL_LAYER for "layer 40 of 80").
+"Rapid" filaments on a Kobra print at print-station's high-speed values. Per printer + material
+tuning (what print_watch's adjustments settled on in prints that finished) is applied as
+temperature / flow offsets at slice time, so a printer that strings PETG at 240 gets 235 next time.
+
+PREP happens through Moonraker, not the gcode, because the Kobra firmware ignores
+BED_MESH_CALIBRATE / WIPE_NOZZLE inside gcode files (print-station's finding): bed to
+temperature, nozzle to 120 C (PETG oozes if probed hot), G28, WIPE_NOZZLE, wait for the bed,
+BED_MESH_CALIBRATE (never ADAPTIVE=1 -- it silently fails), then start.
+"""
+from __future__ import annotations
+
+import configparser
+import hashlib
+import json
+import logging
+import os
+import re
+import sqlite3
+import subprocess
+import threading
+from contextlib import closing
+from datetime import datetime, timezone
+
+from . import db as core_db, printers
+
+logger = logging.getLogger(__name__)
+
+SLICER = r"C:\Tools\PrusaSlicer\PrusaSlicer-2.9.6\prusa-slicer-console.exe"
+SLICER_KEY = "printers.slicer_path"
+PROFILES = os.path.join(os.path.dirname(__file__), "print_profiles")
+OUT_DIR = r"D:\Jarvis Generated\gcode"
+
+MATERIALS = ("pla", "pla_plus", "pla_silk", "rapid_pla", "petg", "rapid_petg", "abs", "tpu")
+QUALITIES = ("draft", "standard", "fine")
+BEDS = {"kobra3": (250, 250), "kobra3v2": (255, 255)}
+JOB_STATES = ("queued", "preparing", "printing", "done", "failed", "cancelled")
+
+# print-station slicer-service.js: a Kobra with a "rapid" filament runs at these (mm/s)
+FAST = {"perimeter-speed": 200, "external-perimeter-speed": 150, "infill-speed": 300,
+        "travel-speed": 500, "solid-infill-speed": 250, "top-solid-infill-speed": 150,
+        "first-layer-speed": 50}
+
+PREP_NOZZLE = 120        # warm enough to wipe, cool enough not to ooze while probing
+
+TABLES = """
+CREATE TABLE IF NOT EXISTS print_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, source TEXT NOT NULL,
+    material TEXT, quality TEXT NOT NULL DEFAULT 'standard', copies INTEGER NOT NULL DEFAULT 1,
+    location TEXT NOT NULL DEFAULT 'any', priority INTEGER NOT NULL DEFAULT 0,
+    printer TEXT, status TEXT NOT NULL DEFAULT 'queued', step TEXT,
+    gcode TEXT, printer_file TEXT, est_min INTEGER, filament_g REAL,
+    created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, error TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS print_tuning (
+    printer TEXT NOT NULL, material TEXT NOT NULL, nozzle_offset INTEGER NOT NULL DEFAULT 0,
+    bed_offset INTEGER NOT NULL DEFAULT 0, flow REAL NOT NULL DEFAULT 1.0, prints INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT, PRIMARY KEY (printer, material));
+"""
+
+_running: set[int] = set()            # job ids with a prep thread in this process
+_lock = threading.Lock()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _conn(db_path: str) -> sqlite3.Connection:
+    conn = printers._conn(db_path)                 # printers table + its farm columns
+    conn.executescript(TABLES)
+    return conn
+
+
+# --- materials ----------------------------------------------------------------------------
+
+def norm_material(m: str | None) -> str | None:
+    if not m:
+        return None
+    key = re.sub(r"[^a-z]+", "_", m.lower()).strip("_").replace("pla_plus", "pla_plus")
+    key = {"pla": "pla", "pla+": "pla_plus", "plaplus": "pla_plus", "silk_pla": "pla_silk", "silk": "pla_silk",
+           "rapid_pla": "rapid_pla", "pla_rapid": "rapid_pla", "petg": "petg", "rapid_petg": "rapid_petg",
+           "petg_rapid": "rapid_petg", "high_speed_petg": "rapid_petg", "abs": "abs", "tpu": "tpu"}.get(key, key)
+    return key if key in MATERIALS else None
+
+
+def family(m: str | None) -> str | None:
+    m = norm_material(m)
+    if not m:
+        return None
+    return "PLA" if "pla" in m else m.replace("rapid_", "").upper()
+
+
+def filament_profile(material: str) -> dict:
+    cp = configparser.ConfigParser(interpolation=None)
+    with open(os.path.join(PROFILES, "filaments", f"filament_{material}.ini"), encoding="utf-8") as fh:
+        cp.read_string("[f]\n" + fh.read())
+    return dict(cp["f"])
+
+
+def profile_for(model: str | None) -> str:
+    return "kobra3v2" if model and "v2" in model.lower() else "kobra3"
+
+
+# --- slicing ------------------------------------------------------------------------------
+
+def tuning(db_path: str, printer: str, material: str) -> dict:
+    with closing(_conn(db_path)) as conn:
+        row = conn.execute("SELECT * FROM print_tuning WHERE printer = ? AND material = ?",
+                           (printer, material)).fetchone()
+    return dict(row) if row else {"nozzle_offset": 0, "bed_offset": 0, "flow": 1.0, "prints": 0}
+
+
+def slice_args(src: str, printer_profile: str, material: str, quality: str, copies: int, tune: dict) -> list[str]:
+    fil = filament_profile(material)
+    args = ["--export-gcode", "--ensure-on-bed",
+            "--load", os.path.join(PROFILES, "printers", f"printer_{printer_profile}.ini"),
+            "--load", os.path.join(PROFILES, "filaments", f"filament_{material}.ini"),
+            "--load", os.path.join(PROFILES, "prints", f"print_{quality}.ini")]
+    if copies > 1:
+        args += ["--duplicate", str(copies)]                         # arranged by PrusaSlicer
+    else:
+        w, h = BEDS[printer_profile]
+        args += ["--center", f"{w / 2},{h / 2}"]
+    if material.startswith("rapid_"):
+        for k, v in FAST.items():
+            args += [f"--{k}", str(v)]
+    if tune.get("nozzle_offset"):
+        off = int(tune["nozzle_offset"])
+        args += ["--temperature", str(int(fil["temperature"]) + off),
+                 "--first-layer-temperature", str(int(fil["first_layer_temperature"]) + off)]
+    if tune.get("bed_offset"):
+        off = int(tune["bed_offset"])
+        args += ["--bed-temperature", str(int(fil["bed_temperature"]) + off),
+                 "--first-layer-bed-temperature", str(int(fil["first_layer_bed_temperature"]) + off)]
+    if tune.get("flow") and abs(float(tune["flow"]) - 1.0) > 0.001:
+        args += ["--extrusion-multiplier", f"{float(tune['flow']):.3f}"]
+    return args
+
+
+def _estimates(gcode_path: str) -> tuple[int | None, float | None]:
+    """PrusaSlicer's own estimate and filament weight, from the gcode's closing comments."""
+    with open(gcode_path, "rb") as fh:
+        fh.seek(max(0, os.path.getsize(gcode_path) - 200_000))
+        tail = fh.read().decode("utf-8", "replace")
+    est = grams = None
+    m = re.search(r"estimated printing time \(normal mode\) = ([^\n]+)", tail)
+    if m:
+        parts = dict((u, int(n)) for n, u in re.findall(r"(\d+)([dhms])", m.group(1)))
+        est = round(parts.get("d", 0) * 1440 + parts.get("h", 0) * 60 + parts.get("m", 0) + parts.get("s", 0) / 60)
+    m = re.search(r"total filament used \[g\] = ([\d.]+)", tail)
+    if m:
+        grams = float(m.group(1))
+    return est, grams
+
+
+def slice_job(db_path: str, job: dict, printer: dict, material: str) -> dict:
+    """Gcode for this job on this printer (cached: same model, settings and tuning = same file)."""
+    src = job["source"]
+    if src.lower().endswith(".gcode"):
+        est, grams = _estimates(src)
+        return {"gcode": src, "est_min": est, "filament_g": grams}
+    prof = profile_for(printer.get("model"))
+    tune = tuning(db_path, printer["name"], material)
+    args = slice_args(src, prof, material, job["quality"], int(job["copies"] or 1), tune)
+    st = os.stat(src)
+    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args]).encode()).hexdigest()[:12]
+    base = re.sub(r"[^A-Za-z0-9]+", "_", job["name"]).strip("_")[:40] or "job"
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, f"{base}_{prof}_{material}_{job['quality']}_{key}.gcode")
+    if not os.path.exists(out):
+        exe = core_db.get_setting(db_path, SLICER_KEY) or SLICER
+        proc = subprocess.run([exe, *args, "--output", out, src], capture_output=True, text=True, timeout=900,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if proc.returncode != 0 or not os.path.exists(out):
+            raise RuntimeError(f"PrusaSlicer failed: {(proc.stderr or proc.stdout)[-400:]}")
+    est, grams = _estimates(out)
+    return {"gcode": out, "est_min": est, "filament_g": grams}
+
+
+# --- the queue ----------------------------------------------------------------------------
+
+def resolve_model(db_path: str, ref: str) -> dict | None:
+    """A file to print from how he names it: a path, a library id ("lib-175"), or words."""
+    ref = (ref or "").strip().strip('"')
+    if ref and os.path.exists(ref):
+        return {"path": ref, "name": os.path.splitext(os.path.basename(ref))[0]}
+    with closing(sqlite3.connect(db_path, timeout=10)) as conn:
+        conn.row_factory = sqlite3.Row
+        try:
+            if ref.lower().startswith("lib-") and ref[4:].isdigit():
+                row = conn.execute("SELECT * FROM model_files WHERE id = ?", (int(ref[4:]),)).fetchone()
+                return {"path": row["path"], "name": row["name"]} if row else None
+            words = [w for w in re.findall(r"[a-z0-9]+", ref.lower()) if len(w) > 1]
+            if not words:
+                return None
+            cond = " AND ".join(["lower(folder || '/' || name) LIKE ?"] * len(words))
+            rows = conn.execute(f"SELECT * FROM model_files WHERE ({cond}) AND lower(ext) IN ('.stl', '.3mf', '.obj')",
+                                [f"%{w}%" for w in words]).fetchall()
+        except sqlite3.OperationalError:
+            return None
+    if not rows:
+        return None
+    rows = sorted(rows, key=lambda r: (sum(w in r["name"].lower() for w in words), -len(r["path"])), reverse=True)
+    return {"path": rows[0]["path"], "name": rows[0]["name"], "others": len(rows) - 1}
+
+
+def add_job(db_path: str, source: str, name: str | None = None, material: str | None = None,
+            quality: str = "standard", copies: int = 1, location: str = "any", priority: int = 0) -> dict:
+    if not os.path.exists(source):
+        raise ValueError(f"no file at {source}")
+    if os.path.splitext(source)[1].lower() not in (".stl", ".3mf", ".obj", ".gcode"):
+        raise ValueError("a job is an .stl, .3mf, .obj or .gcode file")
+    mat = norm_material(material) if material else None
+    if material and not mat:
+        raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
+    quality = quality if quality in QUALITIES else "standard"
+    location = (location or "any").lower()
+    with closing(_conn(db_path)) as conn:
+        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at)
+                              VALUES (?,?,?,?,?,?,?,?)""",
+                           (name or os.path.splitext(os.path.basename(source))[0], source, mat, quality,
+                            max(1, int(copies or 1)), location, int(priority or 0), _now()))
+        conn.commit()
+        return get_job(db_path, cur.lastrowid)
+
+
+def get_job(db_path: str, job_id: int) -> dict | None:
+    with closing(_conn(db_path)) as conn:
+        row = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (job_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def jobs(db_path: str, active_only: bool = True, limit: int = 50) -> list[dict]:
+    where = "WHERE status IN ('queued','preparing','printing')" if active_only else ""
+    with closing(_conn(db_path)) as conn:
+        rows = conn.execute(f"SELECT * FROM print_jobs {where} ORDER BY "
+                            "CASE status WHEN 'printing' THEN 0 WHEN 'preparing' THEN 1 WHEN 'queued' THEN 2 ELSE 3 END, "
+                            "priority DESC, id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _update_job(db_path: str, job_id: int, **fields) -> None:
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with closing(_conn(db_path)) as conn:
+        conn.execute(f"UPDATE print_jobs SET {sets} WHERE id = ?", (*fields.values(), job_id))
+        conn.commit()
+
+
+def cancel_job(db_path: str, job_id: int) -> dict:
+    """A queued job is dropped. One that's preparing or printing is cancelled on the printer by
+    the caller (printer_control cancel, which waits for his yes) -- this only takes queued ones."""
+    job = get_job(db_path, job_id)
+    if job is None:
+        raise ValueError(f"no job {job_id}")
+    if job["status"] != "queued":
+        raise ValueError(f"job {job_id} is {job['status']} -- cancel the print on {job['printer']} instead")
+    _update_job(db_path, job_id, status="cancelled", finished_at=_now())
+    return get_job(db_path, job_id)
+
+
+def set_bed_clear(db_path: str, name: str, clear: bool = True) -> None:
+    with closing(_conn(db_path)) as conn:
+        conn.execute("UPDATE printers SET bed_clear = ? WHERE name = ?", (int(clear), name))
+        conn.commit()
+
+
+def set_material(db_path: str, name: str, material: str) -> str:
+    mat = norm_material(material)
+    if not mat:
+        raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
+    with closing(_conn(db_path)) as conn:
+        conn.execute("UPDATE printers SET material = ? WHERE name = ?", (mat, name))
+        conn.commit()
+    return mat
+
+
+# --- dispatch -----------------------------------------------------------------------------
+
+FREE_STATES = ("idle", "finished", "cancelled")
+
+
+def _fits(job: dict, printer: dict) -> bool:
+    if job["location"] not in ("any", "", None) and (printer.get("location") or "") != job["location"]:
+        return False
+    if job.get("material") and family(job["material"]) != family(printer.get("material")):
+        return False
+    return bool(printer.get("material"))
+
+
+def plan(db_path: str, statuses: dict[str, dict] | None = None) -> list[tuple[dict, dict]]:
+    """Which queued job goes on which free printer, now. A printer is free when it's online,
+    idle, not already running a job, and he has said its bed is clear."""
+    queued = [j for j in jobs(db_path) if j["status"] == "queued"]
+    ready = [p for p in printers.all_printers(db_path) if p.get("bed_clear") and not p.get("job_id")]
+    if not queued or not ready:
+        return []                                    # nothing to place: don't ask the printers
+    statuses = statuses if statuses is not None else {s["name"]: s for s in printers.fleet(db_path)}
+    free = [p for p in printers.all_printers(db_path)
+            if p.get("bed_clear") and not p.get("job_id")
+            and statuses.get(p["name"], {}).get("state") in FREE_STATES]
+    pairs = []
+    for job in sorted([j for j in jobs(db_path) if j["status"] == "queued"],
+                      key=lambda j: (-int(j["priority"] or 0), j["id"])):
+        match = next((p for p in free if _fits(job, p)), None)
+        if match is not None:
+            pairs.append((job, match))
+            free.remove(match)
+    return pairs
+
+
+_recovered = False
+
+
+def recover(db_path: str, say=None) -> list[int]:
+    """After a restart: a job left 'preparing' lost its prep thread (the 04:00 update reboot is
+    enough). It can't be picked up mid-levelling, so it is failed, its printer released and
+    cooled, and he's told. The bed stays NOT clear -- nobody knows what the printer did."""
+    with closing(_conn(db_path)) as conn:
+        stuck = [dict(r) for r in conn.execute("SELECT * FROM print_jobs WHERE status = 'preparing'")]
+    out = []
+    for job in stuck:
+        with _lock:
+            if job["id"] in _running:
+                continue
+        _update_job(db_path, job["id"], status="failed", step=None, finished_at=_now(),
+                    error=f"interrupted by a Jarvis restart while {job.get('step') or 'preparing'}")
+        printer = printers.find(db_path, job.get("printer") or "")
+        if printer is not None:
+            with closing(_conn(db_path)) as conn:
+                conn.execute("UPDATE printers SET job_id = NULL, bed_clear = 0 WHERE name = ?", (printer["name"],))
+                conn.commit()
+            if printers.status(printer).get("state") not in ("printing", "paused"):
+                try:
+                    printers.gcode(printer["host"], "M104 S0\nM140 S0")
+                except Exception:                                   # noqa: BLE001
+                    pass
+        out.append(job["id"])
+        if say:
+            say("printer", f"{job['name']} on {job.get('printer')} was interrupted by a restart while "
+                           f"{job.get('step') or 'preparing'} -- I've cooled it down. Check the bed, mark it "
+                           "clear, and queue it again.", "normal")
+    return out
+
+
+def dispatch(db_path: str, say=None, run_async: bool = True) -> list[dict]:
+    """Start whatever can start. Claims the printer (job_id, bed no longer clear) before the
+    prep thread runs, so the next tick can't hand it a second job."""
+    global _recovered
+    if not _recovered:
+        _recovered = True
+        try:
+            recover(db_path, say)
+        except Exception:                                           # noqa: BLE001
+            logger.exception("print farm: recovery after restart failed")
+    started = []
+    for job, printer in plan(db_path):
+        with _lock:
+            if job["id"] in _running:
+                continue
+            _running.add(job["id"])
+        with closing(_conn(db_path)) as conn:
+            conn.execute("UPDATE printers SET job_id = ?, bed_clear = 0 WHERE name = ?", (job["id"], printer["name"]))
+            conn.execute("UPDATE print_jobs SET status = 'preparing', step = 'slicing', printer = ? WHERE id = ?",
+                         (printer["name"], job["id"]))
+            conn.commit()
+        started.append({"job": job["id"], "name": job["name"], "printer": printer["name"]})
+        if run_async:
+            threading.Thread(target=run_job, args=(db_path, job["id"], say), daemon=True,
+                             name=f"print-job-{job['id']}").start()
+        else:
+            run_job(db_path, job["id"], say)
+    return started
+
+
+def prepare(host: str, bed_temp: int) -> None:
+    """Heat, home, wipe, level -- through the API (the firmware skips these inside gcode)."""
+    printers.gcode(host, f"M140 S{bed_temp}\nM104 S{PREP_NOZZLE}")
+    printers.gcode(host, "G28", timeout=240)
+    printers.gcode(host, "WIPE_NOZZLE", timeout=240)
+    printers.gcode(host, f"M190 S{bed_temp}", timeout=900)
+    printers.gcode(host, "BED_MESH_CALIBRATE", timeout=900)
+
+
+def run_job(db_path: str, job_id: int, say=None) -> None:
+    job = get_job(db_path, job_id)
+    printer = printers.find(db_path, job["printer"]) if job else None
+    step = "slicing"
+    printed = False
+    try:
+        if printer is None:
+            raise RuntimeError("its printer has gone")
+        material = printer["material"]
+        sliced = slice_job(db_path, job, printer, material)
+        _update_job(db_path, job_id, gcode=sliced["gcode"], est_min=sliced["est_min"],
+                    filament_g=sliced["filament_g"], step="uploading")
+        step = "uploading"
+        remote = printers.upload(printer, sliced["gcode"])
+        _update_job(db_path, job_id, printer_file=remote, step="levelling")
+        step = "levelling"
+        fil = filament_profile(material)
+        bed = int(fil["first_layer_bed_temperature"]) + int(tuning(db_path, printer["name"], material)["bed_offset"])
+        prepare(printer["host"], bed)
+        step = "starting"
+        _update_job(db_path, job_id, step="starting")
+        printers.act(printer["host"], "start", remote)
+        printed = True
+        _update_job(db_path, job_id, status="printing", step=None, started_at=_now())
+        with closing(_conn(db_path)) as conn:
+            conn.execute("UPDATE printers SET state = 'printing', filename = ? WHERE name = ?", (remote, printer["name"]))
+            conn.commit()
+        if say:
+            eta = f", about {sliced['est_min'] // 60}h {sliced['est_min'] % 60}m" if sliced.get("est_min") else ""
+            say("printer", f"Started {job['name']} on {printer['name']} ({printer.get('location')}){eta}.", "normal")
+    except Exception as exc:                                        # noqa: BLE001
+        logger.exception("print job %s failed while %s", job_id, step)
+        _update_job(db_path, job_id, status="failed", step=None, error=f"{step}: {exc}"[:500], finished_at=_now())
+        with closing(_conn(db_path)) as conn:
+            # nothing was printed on it: the bed is as clear as he said it was
+            conn.execute("UPDATE printers SET job_id = NULL, bed_clear = ? WHERE name = ?",
+                         (0 if printed else 1, (printer or {}).get("name") or (job or {}).get("printer")))
+            conn.commit()
+        if step in ("levelling", "starting") and printer is not None:
+            try:
+                printers.gcode(printer["host"], "M104 S0\nM140 S0")      # don't leave it heating
+            except Exception:                                       # noqa: BLE001
+                pass
+        if say:
+            say("printer", f"Couldn't start {job['name'] if job else job_id} on {(printer or {}).get('name')}: "
+                           f"{step} failed -- {exc}", "normal")
+    finally:
+        with _lock:
+            _running.discard(job_id)
+
+
+def on_print_end(db_path: str, printer: dict, outcome: str) -> str:
+    """printers.watch_tick saw a print end. Close its job, learn from what print_watch adjusted,
+    and say what's next. Returns extra words for the end-of-print message."""
+    job_id = printer.get("job_id")
+    if not job_id:
+        return ""
+    status = {"finished": "done", "cancelled": "cancelled"}.get(outcome, "failed")
+    _update_job(db_path, job_id, status=status, finished_at=_now(), step=None)
+    with closing(_conn(db_path)) as conn:
+        conn.execute("UPDATE printers SET job_id = NULL, bed_clear = 0 WHERE name = ?", (printer["name"],))
+        conn.commit()
+    extra = ""
+    if status == "done":
+        learned = learn(db_path, printer["name"], printer.get("material"), job_id)
+        if learned:
+            extra += f" Next {printer.get('material')} print on it starts from {learned}."
+    waiting = [j for j in jobs(db_path) if j["status"] == "queued"]
+    if waiting:
+        extra += f" {len(waiting)} job(s) waiting -- clear the bed and tell me."
+    return extra
+
+
+def learn(db_path: str, printer: str, material: str | None, job_id: int) -> str | None:
+    """Carry what print_watch had to change in a print that then FINISHED into the next slice for
+    this printer and filament (bounded: +-15 C nozzle, +-10 C bed, 0.9-1.15 flow)."""
+    if not material:
+        return None
+    from . import print_watch
+    changes = print_watch.adjustments_for_job(db_path, job_id)
+    if not changes:
+        return None
+    t = tuning(db_path, printer, material)
+    nozzle = max(-15, min(15, int(t["nozzle_offset"]) + changes.get("nozzle", 0)))
+    bed = max(-10, min(10, int(t["bed_offset"]) + changes.get("bed", 0)))
+    flow = max(0.9, min(1.15, round(float(t["flow"]) * changes.get("flow", 1.0), 3)))
+    with closing(_conn(db_path)) as conn:
+        conn.execute("""INSERT INTO print_tuning (printer, material, nozzle_offset, bed_offset, flow, prints, updated_at)
+                        VALUES (?,?,?,?,?,1,?)
+                        ON CONFLICT(printer, material) DO UPDATE SET nozzle_offset = excluded.nozzle_offset,
+                            bed_offset = excluded.bed_offset, flow = excluded.flow,
+                            prints = print_tuning.prints + 1, updated_at = excluded.updated_at""",
+                     (printer, material, nozzle, bed, flow, _now()))
+        conn.commit()
+    bits = []
+    if nozzle:
+        bits.append(f"nozzle {nozzle:+d}C")
+    if bed:
+        bits.append(f"bed {bed:+d}C")
+    if abs(flow - 1) > 0.001:
+        bits.append(f"flow {flow:.0%}")
+    return ", ".join(bits) or None

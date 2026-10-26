@@ -1,7 +1,10 @@
 // The wrist menu: Jarvis's main controls, called up two ways (Jack, 2026-10-26: "make that show when i
 // flip my hand over or a finger gesture"):
-//   * flip your LEFT hand over -- palm up, or palm toward your face -- and the menu rides just above it;
-//     turn the hand back and it goes;
+//   * turn the INSIDE of your left wrist (the palm side) toward your face and look at it -- the menu
+//     rides just above it; turn the hand back and it goes. Never the watch side: "it opens all the time
+//     cause my wrist is always in the position" (2026-10-26) -- palm-up counted then, and a resting
+//     hand is often palm-up or close to it. Now the palm has to face his EYES, the hand has to be up in
+//     front of him where he's looking, and it has to stay there a moment;
 //   * tap thumb to MIDDLE finger (either hand) and it opens in front of you, staying until you press
 //     something, do the gesture again, or leave it for ten seconds.
 // Press with the other hand (poke, or point and pinch).
@@ -22,8 +25,10 @@ public class WristMenu : MonoBehaviour
     public Transform head;
     public readonly List<(string label, Action action)> Items = new List<(string, Action)>();
 
-    const float ShowFacing = 0.6f, HideFacing = 0.35f;      // cos of the palm-to-face / palm-to-sky angle
-    const float ShowAfter = 0.15f, HideAfter = 0.35f;
+    const float ShowFacing = 0.75f, HideFacing = 0.4f;      // cos of the palm-to-eyes angle
+    const float ShowAfter = 0.3f, HideAfter = 0.35f;
+    const float LookCone = 0.8f;                            // cos: the hand within ~37 deg of where he's looking
+    const float BelowEyes = 0.45f;                          // metres: the hand raised at least to chest height
     const float TapHold = 0.08f, TapCooldown = 0.7f, GestureTimeout = 10f;
 
     Transform _root;
@@ -99,20 +104,28 @@ public class WristMenu : MonoBehaviour
         return false;
     }
 
-    /// How squarely the left palm faces his eyes or the sky (1 = straight at them), or -9 when the hand
-    /// isn't tracked well enough to say. Palm up counts: that's "flipping it over".
+    /// How squarely the inside of the left wrist faces his eyes (1 = straight at them) while the hand is up
+    /// in front of him where he's looking; -9 when the hand isn't tracked well enough to say, -2 when it's
+    /// out of view or down low (a resting hand never counts, whichever way it's turned).
     float Facing(out Vector3 palm)
     {
         palm = default;
         if (hand == null || head == null || !hand.IsTracked || !hand.IsDataHighConfidence) return -9f;
-        if (!Bone(OVRSkeleton.BoneId.XRHand_Wrist, out var wrist) ||
-            !Bone(OVRSkeleton.BoneId.XRHand_IndexProximal, out var index) ||
-            !Bone(OVRSkeleton.BoneId.XRHand_LittleProximal, out var little)) return -9f;
+        // The two skeleton types number their bones in overlapping ranges -- asking an older Hand_*
+        // skeleton for XRHand_IndexProximal returns a different knuckle, and the palm's facing came out
+        // as nonsense. Ask for the ids of the skeleton actually running.
+        var xr = skeleton != null && (skeleton.GetSkeletonType() == OVRSkeleton.SkeletonType.XRHandLeft
+                                      || skeleton.GetSkeletonType() == OVRSkeleton.SkeletonType.XRHandRight);
+        if (!Bone(xr ? OVRSkeleton.BoneId.XRHand_Wrist : OVRSkeleton.BoneId.Hand_WristRoot, out var wrist) ||
+            !Bone(xr ? OVRSkeleton.BoneId.XRHand_IndexProximal : OVRSkeleton.BoneId.Hand_Index1, out var index) ||
+            !Bone(xr ? OVRSkeleton.BoneId.XRHand_LittleProximal : OVRSkeleton.BoneId.Hand_Pinky1, out var little)) return -9f;
         // Left hand, palm toward you, fingers up: index on the right, little finger on the left, and
-        // (little - wrist) x (index - wrist) points out of the palm.
+        // (little - wrist) x (index - wrist) points out of the palm (the side away from a watch face).
         var normal = Vector3.Cross(little - wrist, index - wrist).normalized;
         palm = (wrist + index + little) / 3f;
-        return Mathf.Max(Vector3.Dot(normal, (head.position - palm).normalized), Vector3.Dot(normal, Vector3.up));
+        var toPalm = palm - head.position;
+        if (Vector3.Dot(head.forward, toPalm.normalized) < LookCone || palm.y < head.position.y - BelowEyes) return -2f;
+        return Vector3.Dot(normal, -toPalm.normalized);
     }
 
     bool Bone(OVRSkeleton.BoneId id, out Vector3 position)
@@ -120,8 +133,10 @@ public class WristMenu : MonoBehaviour
         position = default;
         if (skeleton == null || !skeleton.IsInitialized || !skeleton.IsDataValid || skeleton.Bones == null) return false;
         foreach (var b in skeleton.Bones)
-            if (b.Id == id)
+            if (b != null && b.Id == id && b.Transform != null)
             {
+                // The visible hand can be held back on a button (HandInput.TouchLimit); the bones' world
+                // positions shift together, so the palm's facing is unaffected.
                 position = b.Transform.position;
                 return true;
             }

@@ -589,10 +589,13 @@ public class HandInput : MonoBehaviour
     {
         position = default;
         if (skeleton == null || !skeleton.IsInitialized || !skeleton.IsDataValid || skeleton.Bones == null) return false;
+        // The two id ranges overlap: match only the running skeleton's own kind.
+        var type = skeleton.GetSkeletonType();
+        var want = type == OVRSkeleton.SkeletonType.XRHandLeft || type == OVRSkeleton.SkeletonType.XRHandRight ? xr : legacy;
         foreach (var bone in skeleton.Bones)
         {
             if (bone?.Transform == null) continue;
-            if (bone.Id == xr || bone.Id == legacy)
+            if (bone.Id == want)
             {
                 position = bone.Transform.position - VisualOffset(skeleton);
                 return true;

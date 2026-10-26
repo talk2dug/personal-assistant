@@ -339,6 +339,8 @@ export default function Studio() {
   const [catalog, setCatalog] = useState(null)
   const [cmd, setCmd] = useState('')
   const [toast, setToast] = useState(null)
+  const [glLost, setGlLost] = useState(false)  // the GPU took the 3D view's context away
+  const [vpGen, setVpGen] = useState(0)        // bumped to rebuild the 3D view from scratch
   const [dragging, setDragging] = useState(null)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState(null)
@@ -391,6 +393,8 @@ export default function Studio() {
       },
     })
     vp.onDragging = setDragging
+    vp.onContext = setGlLost
+    setGlLost(false)
     vpRef.current = vp
     let framed = false
     api.studioState().then(async (s) => {
@@ -399,7 +403,7 @@ export default function Studio() {
     }).catch((e) => setError(e.body?.detail || e.message))
     api.studioCatalog().then(setCatalog).catch(() => {})
     return () => vp.dispose()
-  }, [apply, ops])
+  }, [apply, ops, vpGen])
 
   // Poll: his voice edits and Jarvis's tool edits land here within a second.
   useEffect(() => {
@@ -543,6 +547,12 @@ export default function Studio() {
             </div>
           )}
           {toast && <div className="std-toast">{toast}</div>}
+          {glLost && (
+            <div className="std-plan" style={{ left: '50%', top: '40%', bottom: 'auto', right: 'auto', transform: 'translate(-50%, -50%)' }}>
+              <div>The graphics card dropped the 3D view. Your design is saved -- waiting for it to come back…</div>
+              <button type="button" className="std-btn primary" onClick={() => setVpGen((g) => g + 1)}>Rebuild 3D view</button>
+            </div>
+          )}
           {error && <div className="std-err std-err-float">Studio: {error}</div>}
           {plan && (
             <div className="std-plan">

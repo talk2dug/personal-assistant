@@ -48,7 +48,11 @@ export default function CommandCenter() {
   } = useCommandCenter()
 
   const [weather, setWeather] = useState(null)
-  const [section, setSection] = useState(null)
+  // The open section survives a page reload (per tab), so a crash or refresh puts you
+  // back in the Design Studio instead of on the bare board.
+  const [section, setSection] = useState(() => {
+    try { return sessionStorage.getItem('cc-section') || null } catch { return null }
+  })
   const [camerasOpen, setCamerasOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
@@ -66,6 +70,15 @@ export default function CommandCenter() {
     const id = setInterval(() => setNow(Date.now()), 5000)
     return () => clearInterval(id)
   }, [])
+
+  useEffect(() => {
+    try {
+      if (section) sessionStorage.setItem('cc-section', section)
+      else sessionStorage.removeItem('cc-section')
+    } catch {
+      // storage blocked -- the section just won't reopen after a reload
+    }
+  }, [section])
 
   const openSection = useCallback((key) => setSection(key), [])
   const closeSection = useCallback(() => setSection(null), [])

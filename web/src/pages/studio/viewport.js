@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { reportClientError } from '../../clientLog'
 
 /**
  * The web bench's 3D view: the studio's meshes on a 1:1 millimetre bench.
@@ -39,6 +40,18 @@ export default class StudioViewport {
     r.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     r.setClearColor(0x070b10)
     el.appendChild(r.domElement)
+    // The browser can take the GPU context away (driver reset, GPU memory pressure,
+    // another tab's WebGL). Left alone that is a dead black canvas; preventDefault asks
+    // for it back, three re-uploads everything on restore, and onContext lets the page
+    // say what's happening and offer a rebuild if it never comes back.
+    this._lost = (e) => {
+      e.preventDefault()
+      reportClientError('webgl', 'WebGL context lost', 'studio viewport')
+      this.onContext?.(true)
+    }
+    this._restored = () => this.onContext?.(false)
+    r.domElement.addEventListener('webglcontextlost', this._lost)
+    r.domElement.addEventListener('webglcontextrestored', this._restored)
 
     this.scene = new THREE.Scene()
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.002, 20)
@@ -92,6 +105,8 @@ export default class StudioViewport {
     window.removeEventListener('pointermove', this._moveEv)
     window.removeEventListener('pointerup', this._up)
     this.controls.dispose()
+    this.renderer.domElement.removeEventListener('webglcontextlost', this._lost)
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this._restored)
     this.renderer.dispose()
     this.renderer.domElement.remove()
   }

@@ -880,28 +880,82 @@ def _op_import(doc, op):
     size = [round((bb[3] - bb[0]) * k, 3), round((bb[4] - bb[1]) * k, 3), round((bb[5] - bb[2]) * k, 3)]
     at = op.get("at") or [0, 0]
     pos = [float(at[0]), float(at[1]), float(at[2]) if len(at) > 2 else 0.0]
+    rot = [float(x) for x in (op.get("rot") or [0, 0, 0])]
+    if op.get("flat") and any(rot):
+        # Rotated about its own base centre: put the rotated footprint's centre on `at` and its bottom on the bench.
+        w, d, h = size
+        corners = np.array([[x, y, z] for x in (-w / 2, w / 2) for y in (-d / 2, d / 2) for z in (0, h)])
+        rc = corners @ _rot_matrix(rot).T
+        pos = [pos[0] - (rc[:, 0].min() + rc[:, 0].max()) / 2, pos[1] - (rc[:, 1].min() + rc[:, 1].max()) / 2,
+               pos[2] - rc[:, 2].min()]
     # A file that isn't a closed solid only ever comes in as an envelope ghost (studio_imports.load).
     ghost = op.get("ghost") or not meta.get("closed", True)
-    p = _add_part(doc, "mesh", size, pos, op.get("rot"), "ghost" if ghost else "solid",
+    p = _add_part(doc, "mesh", size, pos, rot, "ghost" if ghost else "solid",
                   op.get("name") or meta["name"], {"asset": meta["id"], "source": meta.get("source", ""),
                                                    "license": meta.get("license", "")})
     return {"added": p["id"], "name": p["name"], "size": size}
 
 
+def _flat_rot(size) -> list[float]:
+    """For a plate-like file exported standing up (Y-up exports are common): the rotation that lays its thinnest
+    side vertical, so it rests on its big face the way it prints. Chunky parts are left as the file has them."""
+    w, d, h = size
+    thin = min(w, d, h)
+    if thin == h or thin > 0.5 * sorted(size)[1]:
+        return [0, 0, 0]
+    return [90, 0, 0] if thin == d else [0, 90, 0]
+
+
 def place_imports(cfg, assets: list[dict], at=None) -> dict:
-    """Put imported files on the bench as one assembly: each piece keeps its place relative to the others (as the
-    files had them), the whole lot centred on `at` (default the bench centre) and standing on the bench."""
-    bbs = np.array([a["bbox"] for a in assets], dtype=float)
-    lo, hi = bbs[:, :3].min(axis=0), bbs[:, 3:].max(axis=0)
-    at = list(at or [0, 0]) + [0, 0]
-    off = np.array([float(at[0]) - (lo[0] + hi[0]) / 2, float(at[1]) - (lo[1] + hi[1]) / 2, -lo[2]])
+    """Put imported files on the bench. Pieces of one STEP assembly keep their places relative to each other (the
+    robot lands put together); separate files -- each in its own coordinates, often overlapping -- are laid out as
+    a kit in rows, each lying on its biggest flat face. Either way centred on `at` (default the bench centre)."""
+    at = [float(x) for x in (list(at or [0, 0]) + [0, 0])[:2]]
+    one_assembly = len({a.get("assembly") for a in assets}) == 1 and assets[0].get("assembly")
     ops = []
-    for a, bb in zip(assets, bbs):
-        c = np.array([(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, bb[2]]) + off
-        ops.append({"op": "import", "asset": a["id"], "name": a["name"], "at": [round(float(x), 3) for x in c]})
+    if one_assembly or len(assets) == 1:
+        bbs = np.array([a["bbox"] for a in assets], dtype=float)
+        lo, hi = bbs[:, :3].min(axis=0), bbs[:, 3:].max(axis=0)
+        off = np.array([at[0] - (lo[0] + hi[0]) / 2, at[1] - (lo[1] + hi[1]) / 2, -lo[2]])
+        for a, bb in zip(assets, bbs):
+            c = np.array([(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, bb[2]]) + off
+            ops.append({"op": "import", "asset": a["id"], "name": a["name"], "at": [round(float(x), 3) for x in c]})
+        size = hi - lo
+    else:
+        gap, row_w = 12.0, 480.0
+        feet = []
+        for a in assets:
+            bb = a["bbox"]
+            sz = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
+            r = _flat_rot(sz)
+            fw, fd = (sz[0], sz[2]) if r[0] else (sz[2], sz[1]) if r[1] else (sz[0], sz[1])
+            feet.append((a, r, fw, fd, sz[1] if r[0] else sz[0] if r[1] else sz[2]))
+        rows, row, x = [], [], 0.0
+        for f in sorted(feet, key=lambda f: -f[3]):
+            if row and x + f[2] > row_w:
+                rows.append(row)
+                row, x = [], 0.0
+            row.append(f)
+            x += f[2] + gap
+        rows.append(row)
+        total_d = sum(max(f[3] for f in r) for r in rows) + gap * (len(rows) - 1)
+        total_w = max(sum(f[2] for f in r) + gap * (len(r) - 1) for r in rows)
+        y = at[1] + total_d / 2
+        top = 0.0
+        for r in rows:
+            depth = max(f[3] for f in r)
+            x = at[0] - (sum(f[2] for f in r) + gap * (len(r) - 1)) / 2
+            for a, rot, fw, fd, hz in r:
+                ops.append({"op": "import", "asset": a["id"], "name": a["name"], "rot": rot, "flat": True,
+                            "at": [round(x + fw / 2, 3), round(y - depth / 2, 3)]})
+                x += fw + gap
+                top = max(top, hz)
+            y -= depth + gap
+        size = np.array([total_w, total_d, top])
     r = edit(cfg, ops, source="brain")
     skipped = next((a.get("skipped") for a in assets if a.get("skipped")), None)
-    return {"placed": [x.get("name") for x in r.get("results", [])], "size_mm": [round(float(x), 1) for x in hi - lo],
+    return {"placed": [x.get("name") for x in r.get("results", [])], "size_mm": [round(float(x), 1) for x in size],
+            "layout": "assembled" if (one_assembly or len(assets) == 1) else "kit (separate files, laid flat)",
             "warnings": r.get("warnings", []), **({"skipped": skipped} if skipped else {}),
             "source": assets[0].get("source"), "license": assets[0].get("license")}
 

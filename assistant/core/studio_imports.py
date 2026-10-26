@@ -267,7 +267,7 @@ def unpack(name: str, data: bytes) -> list[tuple[str, bytes]]:
 
 # ---- assets ------------------------------------------------------------------------------------
 
-def _save(name: str, verts: np.ndarray, tris: np.ndarray, source: str, license_: str) -> dict:
+def _save(name: str, verts: np.ndarray, tris: np.ndarray, source: str, license_: str, assembly: str = "") -> dict:
     import hashlib
     aid = hashlib.sha1(verts.tobytes()[:2_000_000] + tris.tobytes()[:400_000]).hexdigest()[:12]
     d = _dir()
@@ -280,7 +280,7 @@ def _save(name: str, verts: np.ndarray, tris: np.ndarray, source: str, license_:
         bb = [*verts.min(axis=0).tolist(), *verts.max(axis=0).tolist()]
     meta = {"id": aid, "name": Path(name).stem[:80], "file": Path(name).name[:120], "source": source[:500],
             "license": license_[:120], "triangles": int(len(tris)), "bbox": [round(float(x), 3) for x in bb],
-            "closed": closed, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+            "closed": closed, "assembly": assembly, "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
     (d / f"{aid}.json").write_text(json.dumps(meta))
     return meta
 
@@ -297,10 +297,12 @@ def ingest(files: list[tuple[str, bytes]], source: str = "", license_: str = "")
             elif low.endswith(".3mf"):
                 objs = parse_3mf(data)
                 for oname, v, t in objs:
-                    out.append(_save(oname if len(objs) > 1 else name, v, t, source, license_))
+                    out.append(_save(oname if len(objs) > 1 else name, v, t, source, license_,
+                                     assembly=name if len(objs) > 1 else ""))
             elif low.endswith((".step", ".stp")):
-                for sname, v, t in _step_meshes(data, name):
-                    out.append(_save(sname, v, t, source, license_))
+                pieces = _step_meshes(data, name)
+                for sname, v, t in pieces:
+                    out.append(_save(sname, v, t, source, license_, assembly=name if len(pieces) > 1 else ""))
         except (StudioImportError, studio_code.CodeError, ValueError) as e:
             errors.append(f"{Path(name).name}: {e}")
     if not out:

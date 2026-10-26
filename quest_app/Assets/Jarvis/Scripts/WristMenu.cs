@@ -119,9 +119,11 @@ public class WristMenu : MonoBehaviour
         if (!Bone(xr ? OVRSkeleton.BoneId.XRHand_Wrist : OVRSkeleton.BoneId.Hand_WristRoot, out var wrist) ||
             !Bone(xr ? OVRSkeleton.BoneId.XRHand_IndexProximal : OVRSkeleton.BoneId.Hand_Index1, out var index) ||
             !Bone(xr ? OVRSkeleton.BoneId.XRHand_LittleProximal : OVRSkeleton.BoneId.Hand_Pinky1, out var little)) return -9f;
-        // Left hand, palm toward you, fingers up: index on the right, little finger on the left, and
-        // (little - wrist) x (index - wrist) points out of the palm (the side away from a watch face).
-        var normal = Vector3.Cross(little - wrist, index - wrist).normalized;
+        // Out of the palm (the side away from a watch face). On paper (little - wrist) x (index - wrist)
+        // is that direction for a left hand, but on the headset it came out of the BACK of the hand --
+        // Jack, 2026-10-26: "It only opens when my wrist side is show" (the watch side) -- so the
+        // cross product is taken the other way round, as measured.
+        var normal = Vector3.Cross(index - wrist, little - wrist).normalized;
         palm = (wrist + index + little) / 3f;
         var toPalm = palm - head.position;
         if (Vector3.Dot(head.forward, toPalm.normalized) < LookCone || palm.y < head.position.y - BelowEyes) return -2f;

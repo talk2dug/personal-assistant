@@ -60,6 +60,7 @@ sticky note, a light, or Canvas for my latest work.
     string _autoSay, _testCard, _testPlay;
     BrowserScreen _browser;
     DayWall _day;
+    FarmView _farm;
     DocViewer _docs;
     ModelView _models;
     MjpegView _camView;
@@ -251,6 +252,13 @@ sticky note, a light, or Canvas for my latest work.
             if (_day.Visible) _day.Hide();
             else _day.Show();
         }));
+        // The print farm as little printers in the room (FarmView.cs): "show the printers", or wrist Printers.
+        _farm = gameObject.AddComponent<FarmView>();
+        _farm.head = orb.head;
+        _farm.Http = () => Http;
+        _farm.Token = () => Token;
+        _farm.OpenCamera = (key, title) => _camView.Open(key, title);
+        wrist.Items.Add(("Printers", _farm.Toggle));
         var appFocus = gameObject.AddComponent<AppFocus>();
         appFocus.head = orb.head;
         appFocus.JarvisTalking = () => player.Busy;
@@ -495,6 +503,8 @@ sticky note, a light, or Canvas for my latest work.
             case "pointers_on": input.RaysEnabled = true; break;
             case "rover_open": _rover.Open(); break;
             case "rover_close": _rover.Close(); break;
+            case "farm_show": _farm.Show(); break;
+            case "farm_hide": _farm.Hide(); break;
             case "studio_open": _studio.Open(); break;
             case "studio_close": _studio.Close(); break;
             case "app_update": _updater.UpdateNow(); break;
@@ -700,6 +710,7 @@ sticky note, a light, or Canvas for my latest work.
         if (_testView && video.Visible && Time.frameCount % 30 == 0) video.PlaceForView();
         if (_testView && _browser.Visible && Time.frameCount % 30 == 0) _browser.PlaceForView();
         if (_testView && _day.Visible && Time.frameCount % 30 == 0) _day.PlaceForView();
+        if (_testView && _farm.Visible && Time.frameCount % 30 == 0) _farm.PlaceForView();
         if (_testView && _docs.Visible && Time.frameCount % 30 == 0) _docs.PlaceForView();
         if (_testView && _models.Visible && Time.frameCount % 30 == 0) _models.PlaceForView();
         if (_testView && _rover.Visible && Time.frameCount % 30 == 0) _rover.PlaceForView();

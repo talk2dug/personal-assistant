@@ -259,6 +259,12 @@ _COMMANDS = [
     ("app_update", r"(?:update|upgrade) (?:yourself|jarvis|the (?:headset )?app)(?: now)?|"
                    r"(?:install|get) (?:the )?(?:new|latest) (?:build|version|update)",
      "Checking for a new build, sir."),
+    # The print farm as little printers in the room (FarmView.cs; routes/printers.py).
+    ("farm_show", r"(?:show|open|bring up|pull up|put up) (?:me )?(?:my |the |all (?:of )?(?:my |the )?)?(?:3d |three d )?"
+                  r"(?:printers|print(?:er)? farm|printer fleet|print fleet)",
+     "Here's the print farm, sir."),
+    ("farm_hide", r"(?:hide|close|put away) (?:my |the )?(?:3d |three d )?(?:printers|print(?:er)? farm|printer fleet|print fleet)",
+     "Done, sir."),
     # The design studio bench (StudioBench.cs; core/studio*.py).
     ("studio_open", r"(?:open|show|start|bring up|pull up) (?:up )?(?:the |my )?(?:design )?studio", "The studio's open, sir."),
     ("studio_close", r"(?:close|hide|put away|shut) (?:down )?(?:the |my )?(?:design )?studio", "Studio closed, sir."),

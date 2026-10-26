@@ -232,7 +232,7 @@ public class StudioBench : MonoBehaviour
         B("Ungroup", () => OpOnSelection("ungroup"));
         B("Duplicate", () => OpOnSelection("duplicate"));
         B("Rotate 90°", () => OpOnSelection("rotate", o => { o["axis"] = "z"; o["deg"] = 90; }));
-        B("Clear", () => SetSelection(new string[0]));
+        B("Reset view", ResetView);
         B("Delete", () => OpOnSelection("delete"));
         B("Undo", () => StartCoroutine(Call("POST", "/api/headset/studio/undo", new JObject(), ApplyState, "Undo")));
         B("Redo", () => StartCoroutine(Call("POST", "/api/headset/studio/redo", new JObject(), ApplyState, "Redo")));
@@ -803,14 +803,17 @@ public class StudioBench : MonoBehaviour
     Pose DragTo(Pose free)
     {
         if (_held == null || _held.holder == null || _root == null) return free;
-        var d = _root.InverseTransformPoint(free.position) - _heldStart;
-        d.y = 0f;
-        d.x = Mathf.Round(d.x * 1000f) / 1000f;
-        d.z = Mathf.Round(d.z * 1000f) / 1000f;
-        _dragDelta = d;
+        var raw = _root.InverseTransformPoint(free.position) - _heldStart;
+        raw.y = 0f;
+        // Snap in the design's own millimetres, whatever the view's zoom and turn.
+        var dd = ViewToDesign(raw);
+        dd.x = Mathf.Round(dd.x * 1000f) / 1000f;
+        dd.z = Mathf.Round(dd.z * 1000f) / 1000f;
+        _dragDelta = dd;
+        var d = DesignToView(dd);
         foreach (var (o, start) in _movers)
             if (o.holder != null) o.holder.position = _root.TransformPoint(start + d);
-        var mm = BenchToDesignDelta(d);
+        var mm = BenchToDesignDelta(dd);
         _moveLabel.text = $"x {mm.x:0} · y {mm.y:0} mm";
         return new Pose(_root.TransformPoint(_heldStart + d), _heldRot);
     }
@@ -821,7 +824,7 @@ public class StudioBench : MonoBehaviour
         var d = _dragDelta;
         var moved = _movers.Select(m => m.e).Prepend(e).ToList();
         _held = null;
-        if (d.magnitude < TapMove)
+        if (DesignToView(d).magnitude < TapMove)
         {
             // A pinch that didn't move: a tap.
             ResetMeshPositions();
@@ -978,6 +981,7 @@ public class StudioBench : MonoBehaviour
             _moveLabel.transform.rotation = Quaternion.LookRotation(_moveLabel.transform.position - head.position, Vector3.up);
         }
         if (input == null) return;
+        TwoHandView();
         Fingertip(0, input.leftHand, input.leftSkeleton);
         Fingertip(1, input.rightHand, input.rightSkeleton);
         _benchTapCooldown -= Time.deltaTime;
@@ -1037,6 +1041,92 @@ public class StudioBench : MonoBehaviour
             }
         }
         _prevTip[i] = tip;
+    }
+
+    // --- the view: both hands pinch over the bench, spread to zoom, twist to turn, move to pan ----------
+    //
+    // Jack, 2026-10-26: "both hands pinching and spreading zooms ... like how you see Tony Stark working
+    // with his AR". The design (not the bench or its grid) scales and turns about the point between his
+    // hands, so whatever he pinched around stays under his fingers. It's only the view: the design's
+    // millimetres don't change, and drags convert through ViewToDesign.
+
+    float _zoom = 1f, _yaw;
+    bool _zooming;
+    Vector3 _z0Mid, _z0Vec, _z0Pos;
+    float _z0Zoom, _z0Yaw;
+    TextMesh _zoomLabel;
+
+    Quaternion YawRot => Quaternion.Euler(0f, _yaw, 0f);
+    Vector3 ViewToDesign(Vector3 rootDelta) => Quaternion.Inverse(YawRot) * rootDelta / _zoom;
+    Vector3 DesignToView(Vector3 designDelta) => YawRot * designDelta * _zoom;
+
+    bool OverBench(Vector3 world)
+    {
+        var l = _root.InverseTransformPoint(world);
+        return Mathf.Abs(l.x) < _benchSize.x * 0.5f + 0.2f && Mathf.Abs(l.z) < _benchSize.y * 0.5f + 0.2f && l.y > -0.1f && l.y < 0.6f;
+    }
+
+    void TwoHandView()
+    {
+        var both = input.IsPinching(0) && input.IsPinching(1);
+        var a = input.PinchPosition(0);
+        var b = input.PinchPosition(1);
+        if (!_zooming)
+        {
+            if (!both || input.Holding || _held != null || !OverBench(a) || !OverBench(b)) return;
+            _zooming = true;
+            input.SuppressGrab = true;
+            var la = _root.InverseTransformPoint(a);
+            var lb = _root.InverseTransformPoint(b);
+            _z0Mid = new Vector3((la.x + lb.x) * 0.5f, 0f, (la.z + lb.z) * 0.5f);
+            _z0Vec = new Vector3(lb.x - la.x, 0f, lb.z - la.z);
+            _z0Pos = _designRoot.localPosition;
+            _z0Zoom = _zoom;
+            _z0Yaw = _yaw;
+            if (_zoomLabel == null)
+                _zoomLabel = Ui.Label(_root, "", Vector3.zero, 0.02f, Ui.Accent, TextAnchor.LowerCenter, "zoom readout");
+            _zoomLabel.gameObject.SetActive(true);
+            Debug.Log("[Jarvis] studio: two-hand view started");
+            return;
+        }
+        if (!both)
+        {
+            _zooming = false;
+            input.SuppressGrab = false;
+            if (_zoomLabel != null) _zoomLabel.gameObject.SetActive(false);
+            Debug.Log($"[Jarvis] studio: view {_zoom:0.00}x, turned {_yaw:0} deg");
+            return;
+        }
+        var na = _root.InverseTransformPoint(a);
+        var nb = _root.InverseTransformPoint(b);
+        var mid = new Vector3((na.x + nb.x) * 0.5f, 0f, (na.z + nb.z) * 0.5f);
+        var vec = new Vector3(nb.x - na.x, 0f, nb.z - na.z);
+        if (_z0Vec.magnitude < 0.02f || vec.magnitude < 0.02f) return;
+        var zoom = Mathf.Clamp(_z0Zoom * vec.magnitude / _z0Vec.magnitude, 0.25f, 8f);
+        var turn = Vector3.SignedAngle(_z0Vec, vec, Vector3.up);
+        _zoom = zoom;
+        _yaw = _z0Yaw + turn;
+        // Keep the design point that was between his hands between them.
+        var pos = mid + Quaternion.Euler(0f, turn, 0f) * (_z0Pos - _z0Mid) * (zoom / _z0Zoom);
+        ApplyView(pos);
+        _zoomLabel.transform.position = _root.TransformPoint(mid + Vector3.up * 0.12f);
+        _zoomLabel.transform.rotation = Quaternion.LookRotation(_zoomLabel.transform.position - head.position, Vector3.up);
+        _zoomLabel.text = $"{_zoom:0.0}×  {Mathf.Repeat(_yaw + 180f, 360f) - 180f:0}°";
+    }
+
+    void ApplyView(Vector3 localPos)
+    {
+        _designRoot.localPosition = new Vector3(localPos.x, 0f, localPos.z);
+        _designRoot.localRotation = YawRot * DesignRootRotation;
+        _designRoot.localScale = Vector3.one * _zoom;
+    }
+
+    void ResetView()
+    {
+        _zoom = 1f;
+        _yaw = 0f;
+        ApplyView(Vector3.zero);
+        ShowInfo("View reset: real size");
     }
 
     /// Development (--ez testview true): square the bench up in front of the headset's view.

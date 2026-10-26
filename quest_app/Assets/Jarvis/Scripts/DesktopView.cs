@@ -17,7 +17,6 @@ using UnityEngine;
 public class DesktopView : MonoBehaviour
 {
     public Transform head;
-    public JarvisKeyboard keyboard;
     public DeskBoard board;
     public Material imageMaterial;
     public Func<string> WsUrl, Token;
@@ -42,6 +41,8 @@ public class DesktopView : MonoBehaviour
     bool _rightClick, _pressed;
     Vector2 _lastSent = new Vector2(-1, -1), _hover = new Vector2(-1, -1);
     float _lastMove;
+    TouchScreenKeyboard _kb;
+    string _kbText = "";
     Pose? _planted;
 
     public void Toggle()
@@ -155,7 +156,7 @@ public class DesktopView : MonoBehaviour
             Destroy(_root.gameObject);
         }
         _root = null;
-        keyboard.CloseFor("desktop");
+        _kb = null;
         try { _cts?.Cancel(); } catch { }
         try { _ws?.Abort(); _ws?.Dispose(); } catch { }
         _ws = null;
@@ -274,8 +275,28 @@ public class DesktopView : MonoBehaviour
         Send(new { type = "view", monitor = (int)_monitors[i]["index"] });
     }
 
-    // Jarvis's own movable keyboard (JarvisKeyboard.cs); a Bluetooth keyboard types in too.
-    public void OpenKeyboard() => keyboard.Toggle(_root, "desktop", s => Send(new { type = "text", text = s }), name => Keys(name));
+    // The Quest's own keyboard (back by Jack's choice, 2026-10-26); a Bluetooth keyboard types in too.
+    public void OpenKeyboard()
+    {
+        _kbText = "";
+        _kb = TouchScreenKeyboard.Open("", TouchScreenKeyboardType.Default, false, true, false, false, "Type into the PC");
+    }
+
+    /// The Quest keyboard edits a text box; whatever changed in it is replayed into the PC.
+    void PumpKeyboard()
+    {
+        if (_kb == null) return;
+        var text = _kb.text ?? "";
+        if (text != _kbText)
+        {
+            var common = 0;
+            while (common < text.Length && common < _kbText.Length && text[common] == _kbText[common]) common++;
+            for (var k = 0; k < _kbText.Length - common; k++) Keys("backspace");
+            if (text.Length > common) Send(new { type = "text", text = text.Substring(common) });
+            _kbText = text;
+        }
+        if (_kb.status != TouchScreenKeyboard.Status.Visible) _kb = null;
+    }
 
     /// A Bluetooth keyboard paired to the headset.
     void PumpHardwareKeys()
@@ -373,6 +394,7 @@ public class DesktopView : MonoBehaviour
         var stick = OVRInput.Get(OVRInput.Axis2D.SecondaryThumbstick).y + OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick).y;
         // (Only while pointing at the screen: holding a panel, the thumbstick pushes/pulls it instead.)
         if (_hover.x >= 0 && Mathf.Abs(stick) > 0.5f && Time.frameCount % 6 == 0) Wheel(stick > 0 ? 120 : -120);
+        PumpKeyboard();
         PumpHardwareKeys();
     }
 

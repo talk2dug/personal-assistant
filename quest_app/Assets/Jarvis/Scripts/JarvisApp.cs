@@ -134,18 +134,14 @@ sticky note, a light, or Canvas for my latest work.
             _nextBoardFetch = 0f;
         };
         desk.OnStatus += s => orb.Status(s);
-        // One movable keyboard (JarvisKeyboard.cs) for the browser and the PC desktop.
-        var keyboard = gameObject.AddComponent<JarvisKeyboard>();
-        keyboard.head = orb.head;
-        desktop.keyboard = keyboard;
         _browser = gameObject.AddComponent<BrowserScreen>();
         _browser.head = orb.head;
-        _browser.keyboard = keyboard;
         media.Browser = _browser;
-        // Left palm toward you: the main controls, wherever you are (WristMenu.cs).
+        // Flip the left hand over, or tap thumb to middle finger: the main controls (WristMenu.cs).
         var wrist = gameObject.AddComponent<WristMenu>();
         wrist.hand = input.leftHand;
         wrist.skeleton = input.leftSkeleton;
+        wrist.otherHand = input.rightHand;
         wrist.head = orb.head;
         wrist.Items.Add(("Talk", Toggle));
         wrist.Items.Add(("Look", () => Ask("What am I looking at?", "wrist-look")));

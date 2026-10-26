@@ -7,6 +7,12 @@
 //                           moving and turning with it, until you let go
 //              * 2 hands -- grab it with the other hand too: turn it with both hands; stretch or
 //                           squeeze a panel to resize it
+//              * 2 fingers -- index and middle together, touching a 3D part (studio, rover): it's in
+//                           your hand until you spread them apart
+//              * surfaces stop the hand: push into a button or screen and the hand you SEE stays on
+//                           its face while your real finger goes on (like the Quest's own panels),
+//                           with a ring under the fingertip that closes in as it comes at it; screens
+//                           (browser, PC) take a fingertip touch as a tap / drag
 //   point   -- FAR things: a ray comes out of each tracked hand; a dot shows what it's on
 //   pinch   -- thumb + index on a button presses it (trigger on a controller)
 //   drag    -- pinch and hold on a far panel/card/canvas, move it (push it away or pull it in by
@@ -28,6 +34,13 @@ public class HandInput : MonoBehaviour
 
     /// While true, pinches go to desk drawing only.
     public bool Capture;
+    /// While true, nothing new gets grabbed (the studio's two-hand zoom has both pinches).
+    public bool SuppressGrab;
+    /// Something is in a hand (or on the end of a ray) right now.
+    public bool Holding => _grab != null;
+    /// This hand (0 left, 1 right) is pinching, and where between thumb and index.
+    public bool IsPinching(int i) => i >= 0 && i < 2 && _pinching[i];
+    public Vector3 PinchPosition(int i) => _grabPoint[Mathf.Clamp(i, 0, 3)];
     /// False: no rays at all -- hands only work on what they touch ("pointers off").
     public bool RaysEnabled = true;
 
@@ -132,6 +145,7 @@ public class HandInput : MonoBehaviour
             pinch = hand.GetFingerIsPinching(OVRHand.HandFinger.Index);
             pinchPoint = PinchPoint(i == 1, hand);
             _handRot[i] = hand.transform.rotation;
+            if (TwoFinger(i, i == 1 ? rightSkeleton : leftSkeleton, out var between)) pinchPoint = between;
         }
         else
         {
@@ -152,7 +166,7 @@ public class HandInput : MonoBehaviour
         // Near things: work by touch, not by ray. (Not while this hand is dragging something by its
         // ray, or holding the desktop's screen.)
         _grabPoint[i] = pinchPoint;
-        var grabInput = hand != null ? pinch : OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, controller.Value);
+        var grabInput = hand != null ? pinch || _twoFinger[i] : OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, controller.Value);
         if (!Capture && (_grabBy != i || _direct) && _surfacePressed[i] == null
             && NearField(i, hand != null ? (i == 1 ? rightSkeleton : leftSkeleton) : null, grabInput, pinchPoint))
         {
@@ -255,7 +269,7 @@ public class HandInput : MonoBehaviour
                     button.Press();
                 }
             }
-            else if (grabbable != null && _grab == null && !Capture)
+            else if (grabbable != null && _grab == null && !Capture && !SuppressGrab)
             {
                 BeginGrab(i, grabbable, ray, hitPoint, pinchPoint);
             }
@@ -402,7 +416,7 @@ public class HandInput : MonoBehaviour
                     || Physics.CheckSphere(point, NearZone, 1 << Ui.Layer, QueryTriggerInteraction.Collide)
                     || Physics.CheckSphere(fingertip, NearZone, 1 << Ui.Layer, QueryTriggerInteraction.Collide);
         if (!close) return false;
-        if (grabInput && !wasGrab && near != null)
+        if (grabInput && !wasGrab && near != null && !SuppressGrab)
         {
             if (_direct && _grab == near && _grabBy != i && _grab2By < 0) BeginTwoHand(i);
             else if (_grab == null) BeginDirectGrab(i, near);
@@ -561,23 +575,217 @@ public class HandInput : MonoBehaviour
         return hand.transform.position;     // the tracked hand; the pointer pose origin is smoothed
     }
 
-    public static bool Tip(OVRSkeleton skeleton, bool thumb, out Vector3 position)
+    public static bool Tip(OVRSkeleton skeleton, bool thumb, out Vector3 position) =>
+        thumb ? TipOf(skeleton, OVRSkeleton.BoneId.XRHand_ThumbTip, OVRSkeleton.BoneId.Hand_ThumbTip, out position)
+              : TipOf(skeleton, OVRSkeleton.BoneId.XRHand_IndexTip, OVRSkeleton.BoneId.Hand_IndexTip, out position);
+
+    public static bool MiddleTip(OVRSkeleton skeleton, out Vector3 position) =>
+        TipOf(skeleton, OVRSkeleton.BoneId.XRHand_MiddleTip, OVRSkeleton.BoneId.Hand_MiddleTip, out position);
+
+    /// Where the REAL fingertip is. The visible hand may be held back on a surface (TouchLimit moves the
+    /// skeleton's "Bones" root); that offset is taken back out, so everything that reads fingertips
+    /// still gets the tracked hand.
+    static bool TipOf(OVRSkeleton skeleton, OVRSkeleton.BoneId xr, OVRSkeleton.BoneId legacy, out Vector3 position)
     {
         position = default;
         if (skeleton == null || !skeleton.IsInitialized || !skeleton.IsDataValid || skeleton.Bones == null) return false;
-        var want = thumb
-            ? new[] { OVRSkeleton.BoneId.XRHand_ThumbTip, OVRSkeleton.BoneId.Hand_ThumbTip }
-            : new[] { OVRSkeleton.BoneId.XRHand_IndexTip, OVRSkeleton.BoneId.Hand_IndexTip };
         foreach (var bone in skeleton.Bones)
         {
             if (bone?.Transform == null) continue;
-            if (bone.Id == want[0] || bone.Id == want[1])
+            if (bone.Id == xr || bone.Id == legacy)
             {
-                position = bone.Transform.position;
+                position = bone.Transform.position - VisualOffset(skeleton);
                 return true;
             }
         }
         return false;
+    }
+
+    static Transform BonesRoot(OVRSkeleton skeleton)
+    {
+        if (skeleton == null) return null;
+        if (!_bonesRoots.TryGetValue(skeleton, out var t) || t == null)
+        {
+            t = skeleton.transform.Find("Bones");
+            if (t != null) _bonesRoots[skeleton] = t;
+        }
+        return t;
+    }
+
+    static Vector3 VisualOffset(OVRSkeleton skeleton)
+    {
+        var root = BonesRoot(skeleton);
+        return root == null ? Vector3.zero : root.position - skeleton.transform.position;
+    }
+
+    static readonly System.Collections.Generic.Dictionary<OVRSkeleton, Transform> _bonesRoots =
+        new System.Collections.Generic.Dictionary<OVRSkeleton, Transform>();
+
+    // --- two fingers: index + middle together on a 3D part picks it up ------------------------------
+
+    readonly bool[] _twoFinger = new bool[4];
+
+    /// Index and middle fingertips held together, both touching the same 3D part (a studio or rover
+    /// part -- panels have their own grips): a grab that lasts until the two fingers spread apart.
+    bool TwoFinger(int i, OVRSkeleton skeleton, out Vector3 between)
+    {
+        between = default;
+        if (!Tip(skeleton, false, out var a) || !MiddleTip(skeleton, out var b))
+        {
+            _twoFinger[i] = false;
+            return false;
+        }
+        between = (a + b) * 0.5f;
+        var spread = Vector3.Distance(a, b);
+        if (_twoFinger[i])
+        {
+            if (spread > 0.04f || _grab == null) _twoFinger[i] = false;
+            return _twoFinger[i];
+        }
+        if (spread > 0.028f) return false;
+        var ga = NearestGrabbable(a, 0.012f, out _);
+        var gb = ga == null ? null : NearestGrabbable(b, 0.012f, out _);
+        if (ga == null || ga != gb || !ga.followHand || _grab != null || SuppressGrab) return false;
+        _twoFinger[i] = true;
+        Debug.Log($"[Jarvis] {Sources[i]} two-finger hold on {ga.target.name}");
+        return true;
+    }
+
+    // --- touch that feels like touch ------------------------------------------------------------------
+
+    readonly Vector3[] _visOffset = new Vector3[2];
+    readonly Collider[] _touchOn = new Collider[2];
+    readonly bool[] _touchFromFront = new bool[2];
+    readonly LineRenderer[] _cursor = new LineRenderer[2];
+    readonly LineRenderer[] _cursorDot = new LineRenderer[2];
+    readonly PointerSurface[] _fingerSurface = new PointerSurface[2];
+    readonly Vector2[] _fingerUv = new Vector2[2];
+
+    void LateUpdate()
+    {
+        TouchLimit(0, leftHand, leftSkeleton);
+        TouchLimit(1, rightHand, rightSkeleton);
+    }
+
+    /// A Jarvis quad you can touch (a button or a screen), not a 3D part's box.
+    static bool Touchable(Collider c, out UiButton button, out PointerSurface surface)
+    {
+        button = c.GetComponent<UiButton>();
+        surface = button == null ? c.GetComponent<PointerSurface>() : null;
+        if (button == null && surface == null) return false;
+        if (button != null && button.Silent) return false;
+        return !(c is BoxCollider box) || box.size.z <= 0.05f;
+    }
+
+    /// Runs after the skeleton has posed the hand for this frame: if the real index fingertip has gone
+    /// in through the face of a button or screen it came at from the front, the visible hand is held on
+    /// that face (the whole hand shifts back by how far the finger went in). The ring cursor and
+    /// fingertip taps on screens are worked out here from the same surface.
+    void TouchLimit(int i, OVRHand hand, OVRSkeleton skeleton)
+    {
+        var root = BonesRoot(skeleton);
+        Collider best = null;
+        UiButton bestButton = null;
+        PointerSurface bestSurface = null;
+        var bestDepth = 0f;
+        var tracked = hand != null && hand.IsTracked && hand.IsDataHighConfidence && root != null
+                      && Tip(skeleton, false, out _);
+        Vector3 tip = default;
+        if (tracked && Tip(skeleton, false, out tip) && !Capture)
+        {
+            var bestGap = float.MaxValue;
+            foreach (var c in Physics.OverlapSphere(tip, 0.05f, 1 << Ui.Layer, QueryTriggerInteraction.Collide))
+            {
+                if (!Touchable(c, out var b, out var s)) continue;
+                var t = c.transform;
+                var local = t.InverseTransformPoint(tip);
+                if (Mathf.Abs(local.x) > 0.5f || Mathf.Abs(local.y) > 0.5f) continue;
+                var depth = Vector3.Dot(tip - t.position, t.forward);        // + = behind the face
+                if (depth < -0.04f || depth > 0.06f) continue;
+                var gap = Mathf.Abs(depth);
+                if (gap < bestGap)
+                {
+                    bestGap = gap;
+                    best = c;
+                    bestButton = b;
+                    bestSurface = s;
+                    bestDepth = depth;
+                }
+            }
+        }
+        // Only a finger that arrived from the front gets held on the face: one that came round from
+        // behind or the side passes through, like before.
+        if (best != _touchOn[i]) _touchFromFront[i] = best != null && bestDepth < 0f;
+        else if (best != null && bestDepth < 0f) _touchFromFront[i] = true;
+        _touchOn[i] = best;
+        var pressing = best != null && _touchFromFront[i] && bestDepth > 0f;
+
+        // The visible hand: snapped onto the face while pushing in, eased back when the finger lifts.
+        var want = pressing ? -best.transform.forward * bestDepth : Vector3.zero;
+        _visOffset[i] = pressing ? want : Vector3.Lerp(_visOffset[i], Vector3.zero, 0.35f);
+        if (root != null)
+            root.position = skeleton.transform.position + (tracked ? _visOffset[i] : Vector3.zero);
+
+        Cursor(i, best, bestDepth, tip, pressing);
+        FingerOnSurface(i, bestSurface, bestDepth, tip);
+    }
+
+    /// The ring on the surface under the fingertip: wide and faint 4 cm out, closing to a bright dot as
+    /// the finger arrives.
+    void Cursor(int i, Collider on, float depth, Vector3 tip, bool pressing)
+    {
+        if (_cursor[i] == null)
+        {
+            _cursor[i] = Fx.Ring(transform, "Touch cursor " + Sources[i], Ui.Accent, 0.0012f, 32);
+            _cursor[i].useWorldSpace = false;
+            _cursorDot[i] = Fx.Ring(transform, "Touch dot " + Sources[i], Color.white, 0.003f, 16);
+            _cursorDot[i].useWorldSpace = false;
+            Fx.SetRadius(_cursorDot[i], 0.0016f);
+        }
+        var show = on != null && depth > -0.04f && (_touchFromFront[i] || depth < 0f);
+        _cursor[i].gameObject.SetActive(show);
+        _cursorDot[i].gameObject.SetActive(show && pressing);
+        if (!show) return;
+        var f = on.transform.forward;
+        var onFace = tip - f * (depth + 0.0012f);
+        var near = Mathf.Clamp01(1f - (-depth) / 0.04f);                     // 0 far .. 1 touching
+        var ring = _cursor[i].transform;
+        ring.SetPositionAndRotation(onFace, Quaternion.LookRotation(f));
+        Fx.SetRadius(_cursor[i], Mathf.Lerp(0.016f, 0.005f, near * near));
+        var c = Ui.Accent;
+        c.a = Mathf.Lerp(0.25f, 1f, near);
+        _cursor[i].startColor = _cursor[i].endColor = c;
+        _cursorDot[i].transform.SetPositionAndRotation(onFace - f * 0.0002f, Quaternion.LookRotation(f));
+    }
+
+    /// Screens (the browser page, the PC desktop) work by fingertip like a tablet: touch = press,
+    /// slide = drag, lift = release.
+    void FingerOnSurface(int i, PointerSurface s, float depth, Vector3 tip)
+    {
+        var held = _fingerSurface[i];
+        if (held != null)
+        {
+            if (s == held && depth > -0.008f)
+            {
+                _fingerUv[i] = held.UV(tip);
+                held.Hover(_fingerUv[i]);
+                return;
+            }
+            held.Up(_fingerUv[i]);
+            _fingerSurface[i] = null;
+            Debug.Log($"[Jarvis] fingertip lifted off {held.name}");
+        }
+        if (s == null) return;
+        var uv = s.UV(tip);
+        if (depth > -0.002f && _touchFromFront[i])
+        {
+            s.Down(uv);
+            _fingerSurface[i] = s;
+            _fingerUv[i] = uv;
+            Fx.Ripple(tip - s.transform.forward * (depth + 0.0015f), s.transform.forward, Ui.Accent);
+            Debug.Log($"[Jarvis] fingertip touched {s.name} at {uv.x:0.00},{uv.y:0.00}");
+        }
+        else if (depth < 0f) s.Hover(uv);
     }
 
     // Where each fingertip last was while touching no button (left, right).
@@ -657,6 +865,8 @@ public class HandInput : MonoBehaviour
                 continue;
             }
             touching = hit;
+            var face = hit.transform;
+            _pokeAt = tip - face.forward * Vector3.Dot(tip - face.position, face.forward);
         }
         // Buttons work even while desk drawing has the pinches: a stray Draw desk once left him with
         // nothing responding (2026-10-13). Pressing Draw desk again cancels the drawing.
@@ -674,7 +884,7 @@ public class HandInput : MonoBehaviour
             else
             {
                 Debug.Log($"[Jarvis] fingertip pressed {touching.name}");
-                touching.Press();
+                touching.PressAt(_pokeAt);
                 _pokeCooldown = 0.4f;
             }
         }
@@ -696,6 +906,7 @@ public class HandInput : MonoBehaviour
     }
 
     const float TapMax = 0.8f;
+    Vector3 _pokeAt;
     UiButton _tapCandidate;
     float _tapStart;
     bool _tapGrabbed;

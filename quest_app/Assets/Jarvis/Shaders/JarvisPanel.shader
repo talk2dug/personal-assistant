@@ -2,11 +2,17 @@
 // panel further away (its buttons, its text) is hidden behind a nearer panel instead of bleeding
 // through it. The depth is nudged back (Offset) so the panel's own buttons and text, a millimetre
 // in front of it, always win.
+//
+// The HUD look (Jack, 2026-10-26: "polished and movie or high end video game looking"): a crisp
+// glowing edge, a soft inner glow and a faint top-lit gradient -- see JarvisPanelEdge.cginc, shared
+// with Jarvis/PanelFront (buttons and everything that sits on a panel).
 Shader "Jarvis/Panel"
 {
     Properties
     {
         _Color ("Color", Color) = (1,1,1,1)
+        _Edge ("Edge", Color) = (0.35,0.85,1,0.6)
+        _EdgePx ("Edge width (pixels)", Float) = 1.2
     }
     SubShader
     {
@@ -25,23 +31,7 @@ Shader "Jarvis/Panel"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
-
-            fixed4 _Color;
-
-            struct appdata { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct v2f { float4 pos : SV_POSITION; UNITY_VERTEX_OUTPUT_STEREO };
-
-            v2f vert(appdata v)
-            {
-                v2f o;
-                UNITY_SETUP_INSTANCE_ID(v);
-                UNITY_INITIALIZE_OUTPUT(v2f, o);
-                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
-                o.pos = UnityObjectToClipPos(v.vertex);
-                return o;
-            }
-
-            fixed4 frag(v2f i) : SV_Target { return _Color; }
+            #include "JarvisPanelEdge.cginc"
             ENDCG
         }
     }

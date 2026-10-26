@@ -192,8 +192,8 @@ public class UiButton : MonoBehaviour
     TextMesh _text;
     Color _normal;
     bool _hovered, _textured;
-    Vector3 _scale;
-    float _flash;
+    Vector3 _scale, _bgRest, _textRest;
+    float _flash, _push;
 
     public void Init(Renderer bg, TextMesh text, Color normal, Action onClick)
     {
@@ -201,6 +201,8 @@ public class UiButton : MonoBehaviour
         _text = text;
         _normal = normal;
         OnClick = onClick;
+        if (bg != null) _bgRest = bg.transform.localPosition;
+        if (text != null) _textRest = text.transform.localPosition;
     }
 
     public void SetLabel(string label)
@@ -229,9 +231,18 @@ public class UiButton : MonoBehaviour
         Refresh();
     }
 
-    public void Press()
+    public void Press() => PressAt(transform.position);
+
+    /// Pressed at this point (where the fingertip met it): it sinks in, flashes, and a ring ripples out
+    /// from the touch with a click (Fx).
+    public void PressAt(Vector3 point)
     {
         _flash = 1f;
+        if (!Silent && _bg != null)
+        {
+            _push = 1f;
+            Fx.Press(point, transform.forward, Ui.Accent);
+        }
         try { OnClick?.Invoke(); }
         catch (Exception e) { Debug.LogException(e); }
     }
@@ -254,6 +265,14 @@ public class UiButton : MonoBehaviour
 
     void Update()
     {
+        if (_push > 0f)
+        {
+            // In by 3 mm and back out over a fifth of a second, label with it.
+            _push = Mathf.Max(0f, _push - Time.deltaTime * 5f);
+            var depth = Mathf.Sin(_push * Mathf.PI) * 0.003f;
+            if (_bg != null) _bg.transform.localPosition = _bgRest + new Vector3(0f, 0f, depth);
+            if (_text != null) _text.transform.localPosition = _textRest + new Vector3(0f, 0f, depth);
+        }
         if (_flash <= 0f) return;
         _flash = Mathf.Max(0f, _flash - Time.deltaTime * 4f);
         Refresh();

@@ -125,6 +125,9 @@ public static class JarvisProjectSetup
         config.insightPassthroughSupport = OVRProjectConfig.FeatureSupport.Required;   // mixed reality, always
         config.sceneSupport = OVRProjectConfig.FeatureSupport.Supported;               // desk anchoring (MRUK)
         config.anchorSupport = OVRProjectConfig.AnchorSupport.Enabled;                 // remembered desk/canvas spots
+        // Walk the whole apartment (Jack, 2026-10-26: "walking over to my printers and hitting the wall"):
+        // a passthrough app may hide the Guardian boundary -- he sees his real walls (RoomScale.cs).
+        config.boundaryVisibilitySupport = OVRProjectConfig.FeatureSupport.Supported;
         // Meta's build copies a network security config into the APK that forbids all plain HTTP;
         // ours allows it to Jarvis's Tailscale address only (the tunnel encrypts it).
         config.requiresSystemKeyboard = true;                                          // typing into the PC desktop

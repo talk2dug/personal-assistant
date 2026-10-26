@@ -10,6 +10,11 @@
 // pause / resume, cancel (asks on the card first), "bed is clear" (his own press is the only way a
 // bed is ever marked clear), and the loaded filament. The Queue panel lists jobs and drops queued
 // ones. Starting a specific file stays in chat, where Jarvis names it and asks.
+//
+// It lives with the real printers (2026-10-26, RoomScale.cs): move the farm next to them once and that
+// spot is pinned on the headset. From then on it appears by itself when he walks within ~2 m of the
+// printers and tucks away when he walks off (more than ~4.5 m). Closing it while standing there keeps
+// it closed until he's walked away and come back.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -21,6 +26,7 @@ using UnityEngine.Networking;
 public class FarmView : MonoBehaviour
 {
     public Transform head;
+    public RoomScale room;
     public Func<string> Http, Token;
     /// Open a Jarvis camera live (MjpegView): key, title.
     public Action<string, string> OpenCamera;
@@ -75,6 +81,8 @@ public class FarmView : MonoBehaviour
     public void Hide()
     {
         if (_root == null) return;
+        if (Near(ShowWithin)) _snoozed = true;     // he closed it standing at the printers: leave it closed
+        _autoShown = false;
         _planted = new Pose(_root.position, _root.rotation);
         foreach (var s in _list)
         {
@@ -99,7 +107,8 @@ public class FarmView : MonoBehaviour
     {
         _shader ??= Resources.Load<Shader>("JarvisStudioPart") ?? Shader.Find("Jarvis/StudioPart");
         _root = new GameObject("PrintFarm").transform;
-        if (_planted.HasValue) _root.SetPositionAndRotation(_planted.Value.position, _planted.Value.rotation);
+        if (room != null && room.TryGet(PinName, out var pin)) _root.SetPositionAndRotation(pin.position, pin.rotation);
+        else if (_planted.HasValue) _root.SetPositionAndRotation(_planted.Value.position, _planted.Value.rotation);
         else
         {
             var flat = Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized;
@@ -109,7 +118,14 @@ public class FarmView : MonoBehaviour
         }
         var bar = Ui.Node(_root, "header", new Vector3(0f, CardY + CardH * 0.5f + 0.1f, 0f));
         var bg = Ui.Quad(bar, "bg", Vector3.zero, new Vector2(0.9f, 0.06f), Ui.Bg, order: 0);
-        Ui.MakeGrabbable(bg, _root).OnPlanted += _ => _planted = new Pose(_root.position, _root.rotation);
+        Ui.MakeGrabbable(bg, _root).OnPlanted += _ =>
+        {
+            _planted = new Pose(_root.position, _root.rotation);
+            if (room == null) return;
+            room.Pin(PinName, _planted.Value);
+            _pinnedNote = Time.unscaledTime + 4f;
+            _label.text = "Print farm · pinned here: it'll be waiting when you walk over";
+        };
         Ui.Quad(bar, "edge", new Vector3(0f, 0.028f, -0.0005f), new Vector2(0.9f, 0.004f), Ui.Accent);
         _label = Ui.Label(bar, "Print farm · asking the printers…", new Vector3(-0.43f, 0.012f, -0.003f), 0.022f, Ui.Text);
         Ui.Button(bar, "Queue", new Vector3(0.33f, 0f, -0.003f), new Vector2(0.1f, 0.04f), ToggleQueue, Ui.BgLight, 0.018f);
@@ -117,8 +133,41 @@ public class FarmView : MonoBehaviour
         _stations = Ui.Node(_root, "stations", Vector3.zero);
     }
 
+    const string PinName = "printers";
+    const float ShowWithin = 2.2f, HideBeyond = 4.5f;
+    bool _autoShown, _snoozed;
+    float _nextNear, _pinnedNote;
+
+    /// He's within `metres` of the printers' pin (on the floor plan -- height doesn't count).
+    bool Near(float metres)
+    {
+        if (room == null || head == null || !room.TryGet(PinName, out var pin)) return false;
+        return Vector3.ProjectOnPlane(pin.position - head.position, Vector3.up).magnitude < metres;
+    }
+
+    void Proximity()
+    {
+        if (room == null || !room.Has(PinName) || Time.unscaledTime < _nextNear) return;
+        _nextNear = Time.unscaledTime + 0.5f;
+        var near = Near(ShowWithin);
+        var far = !Near(HideBeyond);
+        if (far) _snoozed = false;
+        if (!Visible && near && !_snoozed)
+        {
+            Debug.Log("[Jarvis] walked up to the printers: farm shown");
+            Show();
+            _autoShown = true;
+        }
+        else if (Visible && _autoShown && far)
+        {
+            Debug.Log("[Jarvis] walked away from the printers: farm tucked away");
+            Hide();
+        }
+    }
+
     void Update()
     {
+        Proximity();
         if (!Visible) return;
         if (!_loading && Time.unscaledTime >= _nextFleet) StartCoroutine(LoadFleet());
         if (Time.unscaledTime >= _nextQueue) StartCoroutine(LoadQueue());
@@ -219,7 +268,7 @@ public class FarmView : MonoBehaviour
         if (idle > 0) parts.Add($"{idle} idle");
         if (offline > 0) parts.Add($"<color={Ui.Hex(Ui.Dim)}>{offline} offline</color>");
         parts.Add(_queued > 0 ? $"{_queued} in the queue" : "queue empty");
-        _label.text = "Print farm · " + string.Join(" · ", parts);
+        if (Time.unscaledTime >= _pinnedNote) _label.text = "Print farm · " + string.Join(" · ", parts);
     }
 
     void Rebuild(List<JToken> ordered)

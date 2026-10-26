@@ -249,8 +249,11 @@ sticky note, a light, or Canvas for my latest work.
             else _day.Show();
         }));
         // The print farm as little printers in the room (FarmView.cs): "show the printers", or wrist Printers.
+        // The apartment as one space: no boundary, and features pinned where they live (RoomScale.cs).
+        var room = gameObject.AddComponent<RoomScale>();
         _farm = gameObject.AddComponent<FarmView>();
         _farm.head = orb.head;
+        _farm.room = room;
         _farm.Http = () => Http;
         _farm.Token = () => Token;
         _farm.OpenCamera = (key, title) => _camView.Open(key, title);

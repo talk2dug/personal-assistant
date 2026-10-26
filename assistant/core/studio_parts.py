@@ -112,6 +112,18 @@ def get(db_path: str, ref: str) -> dict | None:
                 if ref_s in names:
                     r = row
                     break
+        if r is None and ref_s:
+            # Same words in another order ("SG90 9g micro servo" / "9g micro servo SG90") is the same part --
+            # on 2026-10-26 that slipped through and the servo got researched twice, with two different
+            # ear-hole spacings, and the brain drilled at the wrong one.
+            words = set(ref_s.split("-"))
+            for row in conn.execute("SELECT * FROM studio_parts").fetchall():
+                for n in [row["id"], slug(row["name"])] + [slug(a) for a in json.loads(row["aliases"] or "[]")]:
+                    if set(n.split("-")) == words:
+                        r = row
+                        break
+                if r is not None:
+                    break
     return _row(r) if r else None
 
 

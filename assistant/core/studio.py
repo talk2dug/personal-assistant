@@ -39,6 +39,7 @@ import numpy as np
 from manifold3d import CrossSection, Manifold
 
 from . import studio_code
+from . import studio_imports
 from . import studio_components as comps
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ BENCH = (600, 400)
 BED = (250, 250, 260)            # Kobra 3
 SEG = 48                          # circle segments for printable round things
 KINDS = ("box", "cylinder", "cone", "sphere", "wedge", "tube", "plate", "project_box", "lid",
-         "standoff", "gusset", "cradle", "board", "code")
+         "standoff", "gusset", "cradle", "board", "code", "mesh")
 PRIMITIVES = ("box", "cylinder", "cone", "sphere", "wedge", "tube", "plate")
 DEFAULT_SIZE = {"box": [20, 20, 20], "cylinder": [20, 20, 20], "cone": [20, 20, 20], "sphere": [20, 20, 20],
                 "wedge": [20, 20, 20], "tube": [20, 20, 20], "plate": [60, 40, 3]}
@@ -159,6 +160,7 @@ def _current(conn, cfg) -> sqlite3.Row:
 def load(cfg) -> tuple[dict, dict]:
     """(design row as dict, document) for the current design, creating one if there's none."""
     studio_code.configure(Path(getattr(cfg, "generated_media_path", None) or "generated") / "studio")
+    studio_imports.configure(Path(getattr(cfg, "generated_media_path", None) or "generated") / "studio")
     with closing(_conn(cfg.db_path)) as conn:
         row = _current(conn, cfg)
     if row is None:
@@ -286,6 +288,18 @@ def _local_geom(p: dict) -> Manifold:
         try:
             m, bb = studio_code.build(q.get("script", ""), q.get("vars") or {})
         except studio_code.CodeError as e:
+            raise StudioError(f"{p['name']}: {e}") from None
+        nat = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
+        m = m.translate((-(bb[0] + bb[3]) / 2, -(bb[1] + bb[4]) / 2, -bb[2]))
+        scale = [w / nat[0] if nat[0] > 1e-6 else 1, d / nat[1] if nat[1] > 1e-6 else 1, h / nat[2] if nat[2] > 1e-6 else 1]
+        if any(abs(s_ - 1) > 1e-4 for s_ in scale):
+            m = m.scale(tuple(scale))
+        return m
+    if k == "mesh":
+        # An imported design (studio_imports.py) -- placed and stretched exactly like a code part.
+        try:
+            m, bb = studio_imports.load(q.get("asset", ""))
+        except studio_imports.StudioImportError as e:
             raise StudioError(f"{p['name']}: {e}") from None
         nat = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
         m = m.translate((-(bb[0] + bb[3]) / 2, -(bb[1] + bb[4]) / 2, -bb[2]))
@@ -546,7 +560,9 @@ def _checks(doc: dict) -> list[str]:
             out.append(f"{name}: nothing left -- the holes remove the whole part")
             continue
         pieces = len(m.decompose())
-        if pieces > 1:
+        # An imported sub-assembly (a servo unit with its screws) is several solids by design -- the file says so.
+        imported = all(p["kind"] == "mesh" for p in b["parts"] if p["role"] != "hole")
+        if pieces > 1 and not imported:
             out.append(f"{name}: is {pieces} separate pieces (something is floating or not touching)")
         bb = m.bounding_box()
         if any(a > b + 0.01 for a, b in zip(sorted([bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]), sorted(BED))):
@@ -849,8 +865,45 @@ def _op_code(doc, op):
         bb = _union_bbox(_expand(doc, op["on"]))
         off = list(op.get("offset") or [0, 0]) + [0, 0]
         pos = [float((bb[0] + bb[3]) / 2) + float(off[0]), float((bb[1] + bb[4]) / 2) + float(off[1]), float(bb[5]) - 0.2]
-    p = _add_part(doc, "code", size, pos, op.get("rot"), "hole" if op.get("hole") else "solid", op.get("name"), params)
+    role = "hole" if op.get("hole") else "ghost" if op.get("ghost") else "solid"
+    p = _add_part(doc, "code", size, pos, op.get("rot"), role, op.get("name"), params)
     return {"added": p["id"], "name": p["name"], "size": size}
+
+
+def _op_import(doc, op):
+    """{op:'import', asset, name, at, rot, scale}: put an imported design file (studio_imports) on the bench."""
+    meta = studio_imports.meta(op.get("asset"))
+    if meta is None:
+        raise StudioError(f"no imported file {op.get('asset')!r} -- import it first (design_import)")
+    bb = meta["bbox"]
+    k = float(op.get("scale") or 1)
+    size = [round((bb[3] - bb[0]) * k, 3), round((bb[4] - bb[1]) * k, 3), round((bb[5] - bb[2]) * k, 3)]
+    at = op.get("at") or [0, 0]
+    pos = [float(at[0]), float(at[1]), float(at[2]) if len(at) > 2 else 0.0]
+    # A file that isn't a closed solid only ever comes in as an envelope ghost (studio_imports.load).
+    ghost = op.get("ghost") or not meta.get("closed", True)
+    p = _add_part(doc, "mesh", size, pos, op.get("rot"), "ghost" if ghost else "solid",
+                  op.get("name") or meta["name"], {"asset": meta["id"], "source": meta.get("source", ""),
+                                                   "license": meta.get("license", "")})
+    return {"added": p["id"], "name": p["name"], "size": size}
+
+
+def place_imports(cfg, assets: list[dict], at=None) -> dict:
+    """Put imported files on the bench as one assembly: each piece keeps its place relative to the others (as the
+    files had them), the whole lot centred on `at` (default the bench centre) and standing on the bench."""
+    bbs = np.array([a["bbox"] for a in assets], dtype=float)
+    lo, hi = bbs[:, :3].min(axis=0), bbs[:, 3:].max(axis=0)
+    at = list(at or [0, 0]) + [0, 0]
+    off = np.array([float(at[0]) - (lo[0] + hi[0]) / 2, float(at[1]) - (lo[1] + hi[1]) / 2, -lo[2]])
+    ops = []
+    for a, bb in zip(assets, bbs):
+        c = np.array([(bb[0] + bb[3]) / 2, (bb[1] + bb[4]) / 2, bb[2]]) + off
+        ops.append({"op": "import", "asset": a["id"], "name": a["name"], "at": [round(float(x), 3) for x in c]})
+    r = edit(cfg, ops, source="brain")
+    skipped = next((a.get("skipped") for a in assets if a.get("skipped")), None)
+    return {"placed": [x.get("name") for x in r.get("results", [])], "size_mm": [round(float(x), 1) for x in hi - lo],
+            "warnings": r.get("warnings", []), **({"skipped": skipped} if skipped else {}),
+            "source": assets[0].get("source"), "license": assets[0].get("license")}
 
 
 def _op_vars(doc, op):
@@ -1406,7 +1459,7 @@ OPS = {"add": _op_add, "set": _op_set, "move": _op_move, "resize": _op_resize, "
        "group": _op_group, "ungroup": _op_ungroup, "duplicate": _op_duplicate, "delete": _op_delete, "align": _op_align,
        "name": _op_name, "bench": _op_bench, "material": _op_material, "project_box": _op_project_box,
        "mount": _op_mount, "gusset": _op_gusset, "brace": _op_gusset, "drill": _op_drill, "cut": _op_cut,
-       "code": _op_code, "vars": _op_vars, "place_part": _op_place_part, "pocket": _op_pocket}
+       "code": _op_code, "vars": _op_vars, "import": _op_import, "place_part": _op_place_part, "pocket": _op_pocket}
 SELECTION_OPS = {"move", "rotate", "hole", "cut", "group", "ungroup", "duplicate", "delete", "align", "resize", "set"}
 
 

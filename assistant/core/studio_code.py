@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 CAD_PYTHON = "C:/Tools/cadenv/Scripts/python.exe"
 WORKER = Path(__file__).resolve().parent.parent / "cad_worker.py"
 TIMEOUT = 60
+IMPORT_TIMEOUT = 600           # a whole robot's assembly STEP can take minutes to mesh
 MAX_SCRIPT = 20000
 
 BANNED_NAMES = {"open", "exec", "eval", "compile", "__import__", "globals", "locals", "vars", "getattr", "setattr",
@@ -65,8 +66,8 @@ def check(script: str) -> None:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             mods = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
-            if any(m.split(".")[0] not in ("build123d", "math") for m in mods):
-                raise CodeError("only build123d and math can be imported")
+            if any(m.split(".")[0] not in ("build123d", "math", "mech") for m in mods):
+                raise CodeError("only build123d, math and mech can be imported")
         elif isinstance(node, ast.Attribute) and node.attr.startswith("_"):
             raise CodeError(f"no underscore attributes ({node.attr})")
         elif isinstance(node, ast.Name):
@@ -110,7 +111,7 @@ def _kill() -> None:
     _proc = None
 
 
-def _run(job: dict) -> dict:
+def _run(job: dict, timeout: float = TIMEOUT) -> dict:
     """One job through the warm worker, with a timeout (a runaway script kills the worker, not Jarvis)."""
     global _seq
     proc = _worker()
@@ -125,11 +126,17 @@ def _run(job: dict) -> dict:
     proc.stdin.flush()
     t = threading.Thread(target=read, daemon=True)
     t.start()
-    t.join(TIMEOUT)
+    t.join(timeout)
     if t.is_alive() or not answer or not answer[0]:
         _kill()
-        raise CodeError(f"the script took longer than {TIMEOUT} s (or crashed the CAD engine) -- simplify it")
+        raise CodeError(f"the CAD engine took longer than {int(timeout)} s (or crashed) -- simplify it")
     return json.loads(answer[0])
+
+
+def run_import(step_path: str, out: str) -> dict:
+    """Mesh a STEP file in the worker (studio_imports.py). Same warm process, same timeout."""
+    with _lock:
+        return _run({"import": step_path, "tolerance": 0.1, "out": out}, timeout=IMPORT_TIMEOUT)
 
 
 def build(script: str, variables: dict | None = None) -> tuple[Manifold, list[float]]:

@@ -9,10 +9,10 @@ The design specialist's side (projects, the parts library, the second look) is u
 import asyncio
 import functools
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from ...core import design_projects, studio, studio_parts, studio_voice
+from ...core import design_projects, studio, studio_imports, studio_parts, studio_voice
 from ..auth import require_owner
 
 router = APIRouter(prefix="/api/headset/studio", tags=["studio"])
@@ -205,3 +205,44 @@ async def review_picture(design_id: str, rev: int, request: Request):
     if not path.exists():
         raise HTTPException(404, "no such picture")
     return FileResponse(path, media_type="image/jpeg")
+
+
+@router.post("/import")
+async def import_files(request: Request, files: list[UploadFile] = File(...), source: str = Form(""),
+                       license: str = Form("")):
+    """Files he downloaded himself (MakerWorld / Printables / Thingiverse need his login): STL, 3MF, STEP or zips
+    of them -> on the bench, assembled (core/studio_imports.py)."""
+    require_owner(request)
+    cfg = request.app.state.cfg
+    got, total = [], 0
+    for f in files[:20]:
+        data = await f.read()
+        total += len(data)
+        if total > studio_imports.MAX_DOWNLOAD:
+            raise HTTPException(413, "that's too much at once -- import the files a few at a time")
+        try:
+            got += studio_imports.unpack(f.filename or "upload", data)
+        except studio_imports.StudioImportError as e:
+            raise HTTPException(400, str(e))
+
+    def work():
+        studio.load(cfg)
+        assets = studio_imports.ingest(got, source=source or ", ".join(f.filename or "" for f in files)[:300],
+                                       license_=license)
+        return studio.place_imports(cfg, assets)
+
+    try:
+        placed = await _run(work)
+    except studio_imports.StudioImportError as e:
+        raise HTTPException(400, str(e))
+    except studio.StudioError as e:
+        raise HTTPException(400, str(e))
+    return {**placed, **(await _run(studio.state, cfg))}
+
+
+@router.get("/designer")
+async def designer_status(request: Request):
+    """What the background designer (core/designer.py) is doing -- the web bench shows it as a banner."""
+    require_owner(request)
+    from ...core import designer
+    return await _run(designer.status, request.app.state.cfg)

@@ -428,6 +428,36 @@ export default function Studio() {
     return () => clearInterval(id)
   }, [loadProject])
 
+  // The background designer (core/designer.py) -- a banner while it works, its report when it's done.
+  const [designer, setDesigner] = useState(null)
+  useEffect(() => {
+    let alive = true
+    const load = () => api.studioDesigner().then((d) => alive && setDesigner(d)).catch(() => {})
+    load()
+    const id = setInterval(load, 10000)
+    return () => { alive = false; clearInterval(id) }
+  }, [])
+
+  // Design files he downloaded himself (MakerWorld / Printables / Thingiverse need his login).
+  const fileRef = useRef(null)
+  const [importing, setImporting] = useState(false)
+  const importFiles = useCallback(async (files) => {
+    if (!files?.length) return
+    setImporting(true)
+    try {
+      const r = await api.studioImport([...files])
+      await apply(r)
+      vpRef.current?.view('iso')
+      say(`Imported ${r.placed?.length || 0} piece${r.placed?.length === 1 ? '' : 's'} (${(r.size_mm || []).join(' × ')} mm)`
+          + (r.skipped ? ` -- skipped: ${r.skipped.join('; ')}` : ''))
+    } catch (e) {
+      say(e.body?.detail || e.message)
+    } finally {
+      setImporting(false)
+      if (fileRef.current) fileRef.current.value = ''
+    }
+  }, [apply, say])
+
   const selParts = useMemo(() => {
     if (!st) return []
     const sel = new Set(st.selection || [])
@@ -521,8 +551,22 @@ export default function Studio() {
           <button type="button" className="std-btn" onClick={() => undo(false)} title="Ctrl+Z">Undo</button>
           <button type="button" className="std-btn" onClick={() => undo(true)} title="Ctrl+Y">Redo</button>
           <span className="std-sep" />
+          <button type="button" className="std-btn" onClick={() => fileRef.current?.click()} disabled={importing}
+            title="STL, 3MF, STEP or a zip of them">{importing ? 'Importing…' : 'Import file…'}</button>
+          <input ref={fileRef} type="file" multiple accept=".stl,.3mf,.step,.stp,.zip" hidden
+            onChange={(e) => importFiles(e.target.files)} />
           <button type="button" className="std-btn primary" onClick={printPlan}>Print…</button>
         </div>
+        {designer?.job?.status === 'running' && (
+          <div className="std-designer">
+            <span className="std-dot researching" />
+            Designer at work · {designer.job.minutes_running ?? 0} min
+            {designer.bench && ` · ${designer.bench.parts} parts on the bench`}
+            {designer.project?.latest_decisions?.length > 0 && (
+              <span className="std-sub"> — {designer.project.latest_decisions[designer.project.latest_decisions.length - 1]}</span>
+            )}
+          </div>
+        )}
 
         <div className="std-viewwrap">
           <div className="std-view" ref={mountRef} />

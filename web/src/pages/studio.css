@@ -35,6 +35,12 @@
 }
 .std-mini:hover { color: var(--steel-bright); border-color: var(--border); }
 
+.std-designer {
+  display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--steel-bright);
+  border: 1px solid var(--cyan-dim); background: rgba(148, 188, 227, 0.08); padding: 6px 10px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.std-designer .std-dot { grid-row: auto; flex: none; }
 .std-viewwrap { position: relative; flex: 1; min-height: 240px; border: 1px solid var(--border-dim); overflow: hidden; }
 .std-view { position: absolute; inset: 0; }
 .std-view canvas { display: block; touch-action: none; }

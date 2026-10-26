@@ -22,7 +22,7 @@ sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent / "
 import mech  # noqa: E402  -- tested servo pockets, screw holes, bosses, board mounts (cadlib/mech.py)
 
 SAFE_BUILTINS = {n: __builtins__[n] if isinstance(__builtins__, dict) else getattr(__builtins__, n) for n in (
-    "abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "int", "isinstance", "len", "list",
+    "abs", "all", "any", "bool", "dict", "enumerate", "repr", "filter", "float", "int", "isinstance", "len", "list",
     "map", "max", "min", "pow", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip",
     "ValueError", "Exception", "True", "False", "None", "print",
 ) if (isinstance(__builtins__, dict) and n in __builtins__) or hasattr(__builtins__, n)}

@@ -39,6 +39,22 @@ TOOL_NAMES = ("studio_state", "studio_edit", "studio_query", "studio_undo", "stu
 _lock = threading.Lock()
 _current: dict | None = None
 
+# The numbers mech.py builds from, handed to the designer up front: its first run spent turns probing them
+# through failing scripts. Same tables (studio_components) the CAD worker loads.
+from . import studio_components as _comps  # noqa: E402
+MECH_TABLES = json.dumps({
+    "servos (mm; ear_z = ear underside above the case bottom; shaft_x = shaft axis from case centre)": {
+        "sg90": {"case": [22.8, 12.2, 22.7], "ear_len": 32.3, "ear_t": 2.5, "ear_z": 15.9, "holes_c_c": 27.8,
+                 "shaft_x": 5.5, "horn_top_above_bottom": 31.0},
+        "mg90s": {"case": [22.8, 12.2, 22.5], "ear_len": 32.5, "ear_t": 2.5, "ear_z": 15.9, "holes_c_c": 27.8,
+                  "shaft_x": 5.5},
+        "mg996r": {"case": [40.7, 19.7, 37.0], "ear_len": 54.0, "ear_t": 2.8, "ear_z": 26.5, "holes_c_c": 48.0,
+                   "shaft_x": 10.0}},
+    "fasteners": _comps.FASTENERS,
+    "boards": {k: {"L": v["L"], "W": v["W"], "holes": v["holes"], "screw": v.get("screw")} for k, v in _comps.COMPONENTS.items()},
+    "18650": {"d": 18.6, "len": 65.5, "len_protected": 69.5},
+})
+
 
 DESIGNER_SYSTEM = """You are a senior mechanical designer working for Jack in his Design Studio. You design \
 real things he will print on his Anycubic Kobra 3 printers (250 x 250 x 260 mm bed, PETG/PLA, 0.4 mm nozzle) and \
@@ -202,7 +218,8 @@ def _run(cfg, jid: int, brief: str, owner_user_id: int, tool_schemas: list[dict]
         llm = build_llm(config.load_config(), owner_user_id=owner_user_id)
         llm.model = MODEL
         project = design_projects.get(cfg.db_path)
-        instructions = (f"BRIEF FROM JACK (via Jarvis): {brief}\n\n"
+        instructions = ("MECH TABLES (so you needn't probe them): " + MECH_TABLES + "\n\n"
+                        + f"BRIEF FROM JACK (via Jarvis): {brief}\n\n"
                         + (f"ACTIVE PROJECT: {json.dumps(design_projects.view(cfg.db_path, project), default=str)[:12000]}\n\n"
                            if project else "There is no active design project: start one (design_project start) first.\n\n")
                         + "Design it now, to the bar in your instructions. Finish with the report for Jack.")

@@ -1524,9 +1524,14 @@ def edit(cfg, ops: list[dict], source: str = "headset") -> dict:
     with _lock:
         row, doc = load(cfg)
         started = time.monotonic()
-        new_doc, results = apply_ops(doc, ops, cfg)
-        for p in new_doc["parts"]:      # build every touched part now: a bad size fails the edit, not the bench
-            part_geom(p)
+        try:
+            new_doc, results = apply_ops(doc, ops, cfg)
+            for p in new_doc["parts"]:      # build every touched part now: a bad size fails the edit, not the bench
+                part_geom(p)
+        except StudioError as e:
+            # Logged so a designer job going round in circles on a bad script shows up in the web log.
+            logger.info("studio %s: %d op(s) from %s refused: %s", row["id"], len(ops), source, str(e)[:300])
+            raise
         _commit(cfg, row["id"], row["head"], new_doc, ops, source)
     warnings = _checks(new_doc)
     logger.info("studio %s: %d op(s) from %s in %.0f ms", row["id"], len(ops), source, (time.monotonic() - started) * 1000)

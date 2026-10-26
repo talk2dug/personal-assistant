@@ -1,7 +1,10 @@
-"""The Design Studio's headset API (core/studio.py), under /api/headset/studio.
+"""The Design Studio's API (core/studio.py), under /api/headset/studio.
 
-The headset polls /state?since=<version> twice a second while the bench is open, so edits the
-brain makes by voice appear live; its own edits come in as ops. The paired token is the owner here.
+Two benches share it: the headset, and the web Studio section (web/src/pages/Studio.jsx). Both poll
+/state?since=<version> while open, so edits the brain makes by voice or chat appear live on either;
+their own edits come in as ops. The paired token -- or the web session -- is the owner here.
+The design specialist's side (projects, the parts library, the second look) is under /project,
+/parts and /review, for the web bench.
 """
 import asyncio
 import functools
@@ -9,7 +12,7 @@ import functools
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from ...core import studio
+from ...core import design_projects, studio, studio_parts, studio_voice
 from ..auth import require_owner
 
 router = APIRouter(prefix="/api/headset/studio", tags=["studio"])
@@ -46,7 +49,7 @@ async def ops(request: Request):
     require_owner(request)
     cfg = request.app.state.cfg
     body = await _body(request)
-    result = await _guard(studio.edit, cfg, body.get("ops") or [], "headset")
+    result = await _guard(studio.edit, cfg, body.get("ops") or [], "web" if body.get("source") == "web" else "headset")
     st = await _run(studio.state, cfg)
     return {**st, "results": result["results"]}
 
@@ -122,3 +125,83 @@ async def mesh(design_id: str, mesh: str, request: Request, h: str = ""):
     if path is None:
         raise HTTPException(404, "no such mesh")
     return FileResponse(path, media_type="model/gltf-binary", headers={"Cache-Control": "max-age=86400"})
+
+
+# --- the web bench: instant edits, the design project, the parts library, the second look ----------
+
+@router.post("/say")
+async def say(request: Request):
+    """A typed instant edit ('make it 10 mm wider', 'undo'): done now if it is one, else said=None
+    and the page hands the text to Jarvis."""
+    require_owner(request)
+    cfg = request.app.state.cfg
+    body = await _body(request)
+    studio.mark_open()
+    said = await _run(studio_voice.handle, cfg, str(body.get("text") or ""))
+    if said is None:
+        return {"said": None}
+    return {"said": said, **await _run(studio.state, cfg)}
+
+
+@router.get("/project")
+async def project(request: Request):
+    require_owner(request)
+    db_path = request.app.state.cfg.db_path
+
+    def load():
+        return {"active": design_projects.view(db_path, design_projects.get(db_path)),
+                "projects": design_projects.listing(db_path)}
+    return await _run(load)
+
+
+@router.post("/project/open")
+async def project_open(request: Request):
+    require_owner(request)
+    cfg = request.app.state.cfg
+    body = await _body(request)
+    try:
+        await _run(design_projects.open_project, cfg, body.get("id"))
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return await project(request)
+
+
+@router.get("/parts")
+async def parts(request: Request, q: str = ""):
+    require_owner(request)
+    return {"parts": await _run(studio_parts.find, request.app.state.cfg.db_path, q, 50)}
+
+
+@router.get("/parts/{part_id}")
+async def part(part_id: str, request: Request):
+    require_owner(request)
+    r = await _run(studio_parts.get, request.app.state.cfg.db_path, part_id)
+    if r is None:
+        raise HTTPException(404, "not in the parts library")
+    return r
+
+
+@router.post("/review")
+async def review(request: Request):
+    """Render the design and have Claude critique it against the brief (takes a minute or three)."""
+    require_owner(request)
+    cfg = request.app.state.cfg
+    body = await _body(request)
+    try:
+        r = await _run(design_projects.review, cfg, str(body.get("question") or ""))
+    except studio.StudioError as e:
+        raise HTTPException(400, str(e))
+    row, _ = await _run(studio.load, cfg)
+    return {"critique": r["critique"], "version": r["version"],
+            "picture": f"/api/headset/studio/review/{row['id']}/{r['version']}.jpg"}
+
+
+@router.get("/review/{design_id}/{rev}.jpg")
+async def review_picture(design_id: str, rev: int, request: Request):
+    require_owner(request)
+    if "/" in design_id or ".." in design_id or "\\" in design_id:
+        raise HTTPException(404, "no such picture")
+    path = studio.studio_dir(request.app.state.cfg, design_id) / f"review-{int(rev)}.jpg"
+    if not path.exists():
+        raise HTTPException(404, "no such picture")
+    return FileResponse(path, media_type="image/jpeg")

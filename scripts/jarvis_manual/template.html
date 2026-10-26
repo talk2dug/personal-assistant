@@ -1,0 +1,172 @@
+<title>Jarvis Manual</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=Public+Sans:ital,wght@0,400;0,600;0,700;1,400&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a field manual -- sticky chapter rail on the left, one reading column, spoken phrases as chips. */
+:root {
+  --bg: #f2f5f7;
+  --panel: #ffffff;
+  --fg: #18212a;
+  --muted: #5a6875;
+  --line: #d4dbe1;
+  --accent: #0b7aa3;
+  --chip: #e1eff6;
+  --chip-fg: #0a5574;
+  --note: #fff6e0;
+  --note-line: #e2b54d;
+  --font-display: "Saira Condensed", "Arial Narrow", sans-serif;
+  --font-body: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1318; --panel: #141b22; --fg: #dbe3ea; --muted: #8b99a6; --line: #253039;
+    --accent: #4ec4ee; --chip: #12303c; --chip-fg: #8fdcf7; --note: #2a2414; --note-line: #9c7a2a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1318; --panel: #141b22; --fg: #dbe3ea; --muted: #8b99a6; --line: #253039;
+  --accent: #4ec4ee; --chip: #12303c; --chip-fg: #8fdcf7; --note: #2a2414; --note-line: #9c7a2a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 15.5px/1.6 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 48px;
+}
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 48px; }
+header.top { grid-column: 1 / -1; padding-top: 40px; padding-bottom: 8px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px 32px; }
+.mark { font: 600 13px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+h1 { font: 700 clamp(40px, 6vw, 64px)/0.95 var(--font-display); letter-spacing: .01em; margin: 0 0 14px; text-wrap: balance; }
+.sub { margin: 0 0 20px; color: var(--muted); max-width: 52ch; }
+.search { display: flex; flex-direction: column; gap: 6px; margin-bottom: 20px; min-width: min(320px, 100%); }
+.search label { font: 600 12px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.search input { font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
+.search .count { font-size: 13px; color: var(--muted); min-height: 1.3em; }
+
+nav.rail { position: sticky; top: env(safe-area-inset-top, 0px); align-self: start; max-height: 100vh; overflow-y: auto; padding: 28px 0; }
+nav.rail h2, details.mobile-toc summary { font: 600 12px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
+nav.rail ol, details.mobile-toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+nav.rail a, details.mobile-toc a { display: grid; grid-template-columns: 2.1em 1fr; padding: 5px 8px; border-radius: 5px; color: var(--fg); text-decoration: none; font-size: 14px; line-height: 1.35; }
+nav.rail a:hover, details.mobile-toc a:hover { background: var(--chip); }
+nav.rail a.hidden-hit { opacity: .3; }
+.num { font: 500 12px/1.6 var(--font-mono); color: var(--accent); font-variant-numeric: tabular-nums; }
+details.mobile-toc { display: none; }
+
+main { min-width: 0; padding-top: 28px; }
+.lede { font-size: 17px; color: var(--muted); margin: 0 0 18px; }
+.chapter { padding: 30px 0 10px; border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+.chapter:first-of-type { border-top: 0; }
+.chapter h2 { font: 700 30px/1.1 var(--font-display); letter-spacing: .01em; margin: 0 0 16px; display: flex; gap: 14px; align-items: baseline; text-wrap: balance; }
+.chapter h2 .num { font-size: 15px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 4px; flex: none; }
+h3 { font: 600 20px/1.2 var(--font-display); letter-spacing: .02em; margin: 26px 0 8px; }
+p, li { max-width: 70ch; }
+ul, ol { padding-left: 1.3em; margin: 8px 0 14px; display: grid; gap: 4px; }
+li > ul { margin: 4px 0 2px; }
+code { font: 13.5px var(--font-mono); background: var(--chip); color: var(--chip-fg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+q.say { quotes: none; font: 500 13.5px/1.5 var(--font-mono); background: var(--chip); color: var(--chip-fg); padding: 1px 7px; border-radius: 999px; white-space: normal; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+q.say::before { content: "\201C"; opacity: .55; }
+q.say::after { content: "\201D"; opacity: .55; }
+aside.note { background: var(--note); border: 1px solid var(--note-line); border-radius: 8px; padding: 12px 16px; margin: 6px 0 18px; max-width: 75ch; }
+.table { overflow-x: auto; margin: 10px 0 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font: 600 12px/1.3 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td:first-child { font-weight: 600; min-width: 9em; }
+td q.say { margin: 1px 0; display: inline-block; }
+.foot { color: var(--muted); font-style: italic; margin-top: 34px; }
+.chapter[hidden] { display: none !important; }
+mark { background: var(--note); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+@media (max-width: 900px) {
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  nav.rail { display: none; }
+  details.mobile-toc { display: block; margin: 16px 0 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
+  details.mobile-toc summary { margin: 0; cursor: pointer; }
+  details.mobile-toc ol { margin-top: 10px; }
+  header.top { padding-top: 24px; }
+  .chapter h2 { font-size: 26px; }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <p class="mark">Field manual · rev. 2026-10-25</p>
+      <h1>Jarvis Manual</h1>
+      <p class="sub">Every part of Jarvis built so far, how to use it, and the exact words that work.</p>
+    </div>
+    <div class="search">
+      <label for="find">Find in the manual</label>
+      <input id="find" type="search" placeholder="printer, recipe, keyboard, debt…" autocomplete="off">
+      <span class="count" id="count" aria-live="polite"></span>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="Chapters">
+    <h2>Chapters</h2>
+    <ol>{{NAV}}</ol>
+  </nav>
+
+  <main>
+    <details class="mobile-toc">
+      <summary>Chapters</summary>
+      <ol>{{NAV}}</ol>
+    </details>
+    {{BODY}}
+  </main>
+</div>
+
+<script>
+(function () {
+  var input = document.getElementById('find');
+  var count = document.getElementById('count');
+  var chapters = Array.prototype.slice.call(document.querySelectorAll('.chapter'));
+  var railLinks = Array.prototype.slice.call(document.querySelectorAll('nav.rail a'));
+  var original = chapters.map(function (c) { return c.innerHTML; });
+
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  function highlight(node, re) {
+    var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null);
+    var texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    texts.forEach(function (t) {
+      if (!re.test(t.nodeValue)) return;
+      re.lastIndex = 0;
+      var span = document.createElement('span');
+      span.innerHTML = t.nodeValue.replace(/[&<>]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]; })
+        .replace(re, '<mark>$&</mark>');
+      t.parentNode.replaceChild(span, t);
+    });
+  }
+
+  function run() {
+    var q = input.value.trim();
+    chapters.forEach(function (c, i) { c.innerHTML = original[i]; c.hidden = false; });
+    railLinks.forEach(function (a) { a.classList.remove('hidden-hit'); });
+    if (q.length < 2) { count.textContent = ''; return; }
+    var re = new RegExp(escapeRe(q), 'gi');
+    var hits = 0;
+    chapters.forEach(function (c, i) {
+      var found = c.textContent.toLowerCase().indexOf(q.toLowerCase()) !== -1;
+      c.hidden = !found;
+      if (railLinks[i]) railLinks[i].classList.toggle('hidden-hit', !found);
+      if (found) { hits++; highlight(c, re); }
+    });
+    count.textContent = hits ? (hits + (hits === 1 ? ' chapter mentions it' : ' chapters mention it')) : 'Nothing matches. Try another word, or just ask Jarvis.';
+  }
+  input.addEventListener('input', run);
+})();
+</script>

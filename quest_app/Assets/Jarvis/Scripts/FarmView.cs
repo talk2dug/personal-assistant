@@ -4,8 +4,12 @@
 // the strip on the front glows by state. A card above each says what it's doing (progress, layer,
 // time left, temperatures, the job, filament, bed clear) with its camera when it has one -- tap the
 // picture for the live stream. "Show the printers" / "hide the printers", or wrist Printers.
-// Data: /api/printers (routes/printers.py) every 5 s, the queue every 15 s. Look, don't touch: cancel
-// and start stay with Jarvis, behind his yes.
+// Data: /api/printers (routes/printers.py) every 5 s, the queue every 15 s.
+//
+// Fully interactive (Jack, same night: "Yes fully interactive"): each card has its controls --
+// pause / resume, cancel (asks on the card first), "bed is clear" (his own press is the only way a
+// bed is ever marked clear), and the loaded filament. The Queue panel lists jobs and drops queued
+// ones. Starting a specific file stays in chat, where Jarvis names it and asks.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -24,7 +28,7 @@ public class FarmView : MonoBehaviour
     public bool Visible => _root != null;
 
     const float Spacing = 0.3f, GroupGap = 0.12f;
-    const float CardW = 0.26f, CardH = 0.2f, CardY = 0.36f;
+    const float CardW = 0.26f, CardH = 0.25f, CardY = 0.39f;
     const float PartMax = 0.07f;                          // a finished print's height on the model
 
     class Station
@@ -40,6 +44,12 @@ public class FarmView : MonoBehaviour
         public bool printing, camera, fetching;
         public float shotAt;
         public float phase;
+        public UiButton a, b;
+        public Action aAct, bAct;
+        public float confirmUntil, noteUntil;
+        public bool busy;
+        public string note;
+        public JToken last;
     }
 
     Transform _root, _stations;
@@ -51,6 +61,9 @@ public class FarmView : MonoBehaviour
     int _queued;
     bool _loading;
     Shader _shader;
+    readonly List<string> _materials = new List<string>();
+    Transform _queuePanel;
+    JArray _jobs = new JArray();
 
     public void Show()
     {
@@ -71,6 +84,7 @@ public class FarmView : MonoBehaviour
         }
         _list.Clear();
         _layout = "";
+        _queuePanel = null;
         Destroy(_root.gameObject);
         _root = null;
     }
@@ -98,6 +112,7 @@ public class FarmView : MonoBehaviour
         Ui.MakeGrabbable(bg, _root).OnPlanted += _ => _planted = new Pose(_root.position, _root.rotation);
         Ui.Quad(bar, "edge", new Vector3(0f, 0.028f, -0.0005f), new Vector2(0.9f, 0.004f), Ui.Accent);
         _label = Ui.Label(bar, "Print farm · asking the printers…", new Vector3(-0.43f, 0.012f, -0.003f), 0.022f, Ui.Text);
+        Ui.Button(bar, "Queue", new Vector3(0.33f, 0f, -0.003f), new Vector2(0.1f, 0.04f), ToggleQueue, Ui.BgLight, 0.018f);
         Ui.Button(bar, "×", new Vector3(0.42f, 0f, -0.003f), new Vector2(0.045f, 0.04f), Hide, Ui.BgLight, 0.026f);
         _stations = Ui.Node(_root, "stations", Vector3.zero);
     }
@@ -141,7 +156,10 @@ public class FarmView : MonoBehaviour
                 _label.text = "Print farm · couldn't reach Jarvis";
                 yield break;
             }
-            Draw(JObject.Parse(req.downloadHandler.text)["printers"] as JArray ?? new JArray());
+            var res = JObject.Parse(req.downloadHandler.text);
+            _materials.Clear();
+            foreach (var m in res["materials"] as JArray ?? new JArray()) _materials.Add((string)m);
+            Draw(res["printers"] as JArray ?? new JArray());
         }
     }
 
@@ -152,8 +170,9 @@ public class FarmView : MonoBehaviour
         {
             yield return req.SendWebRequest();
             if (req.result != UnityWebRequest.Result.Success) yield break;
-            var jobs = JObject.Parse(req.downloadHandler.text)["jobs"] as JArray ?? new JArray();
-            _queued = jobs.Count(j => (string)j["status"] == "queued");
+            _jobs = JObject.Parse(req.downloadHandler.text)["jobs"] as JArray ?? new JArray();
+            _queued = _jobs.Count(j => (string)j["status"] == "queued");
+            if (_queuePanel != null) DrawQueue();
         }
     }
 
@@ -296,6 +315,14 @@ public class FarmView : MonoBehaviour
         s.line2 = Ui.Label(card, "", new Vector3(L, barY - 0.036f, -0.002f), 0.016f, Ui.Dim);
         s.line3 = Ui.Label(card, "", new Vector3(L, barY - 0.058f, -0.002f), 0.016f, Ui.Dim);
         s.line4 = Ui.Label(card, "", new Vector3(L, barY - 0.08f, -0.002f), 0.016f, Ui.Dim);
+        // Two buttons whose meaning follows the state (Controls decides), each in its own node so
+        // hiding one hides its text too.
+        var by = -CardH * 0.5f + 0.026f;
+        var bw = (CardW - 0.03f) * 0.5f;
+        s.a = Ui.Button(Ui.Node(card, "button A", new Vector3(-bw * 0.5f - 0.005f, by, -0.002f)), "", Vector3.zero,
+                        new Vector2(bw, 0.036f), () => { if (!s.busy) s.aAct?.Invoke(); }, Ui.BgLight, 0.016f);
+        s.b = Ui.Button(Ui.Node(card, "button B", new Vector3(bw * 0.5f + 0.005f, by, -0.002f)), "", Vector3.zero,
+                        new Vector2(bw, 0.036f), () => { if (!s.busy) s.bAct?.Invoke(); }, Ui.BgLight, 0.016f);
 
         if (camera)
         {
@@ -343,6 +370,8 @@ public class FarmView : MonoBehaviour
 
     void Fill(Station s, JToken p)
     {
+        s.last = p;
+        Controls(s, p);
         var state = (string)p["state"] ?? "unknown";
         var nozzle = p["nozzle"];
         var bed = p["bed"];
@@ -422,6 +451,190 @@ public class FarmView : MonoBehaviour
         var loaded = string.IsNullOrEmpty(material) ? "no filament set" : material.ToUpperInvariant().Replace("_", " ");
         s.line4.text = state == "printing" || state == "paused" ? loaded
                      : loaded + " · " + (clear ? $"<color={Ui.Hex(Ui.Green)}>bed clear</color>" : "bed not clear");
+        if (s.note != null && Time.unscaledTime < s.noteUntil) s.line1.text = s.note;
+    }
+
+    // --- controls ----------------------------------------------------------------------------
+
+    static void Set(UiButton b, string label, Color color)
+    {
+        b.transform.parent.gameObject.SetActive(label != null);
+        if (label == null) return;
+        b.SetLabel(label);
+        b.SetColor(color);
+    }
+
+    static readonly Color Danger = new Color(0.45f, 0.14f, 0.12f, 0.95f);
+
+    void Controls(Station s, JToken p)
+    {
+        var state = (string)p["state"] ?? "unknown";
+        var name = UnityWebRequest.EscapeURL(s.name);
+        if (s.busy)
+        {
+            Set(s.a, "…", Ui.BgLight);
+            Set(s.b, null, Ui.BgLight);
+            return;
+        }
+        var running = state == "printing" || state == "paused";
+        if (running && Time.unscaledTime < s.confirmUntil)
+        {
+            Set(s.a, "Yes, cancel it", Danger);
+            s.aAct = () =>
+            {
+                s.confirmUntil = 0f;
+                StartCoroutine(Post(s, $"/api/printers/{name}/action", "{\"action\":\"cancel\"}", "Cancelling…"));
+            };
+            Set(s.b, "Keep printing", Ui.BgLight);
+            s.bAct = () =>
+            {
+                s.confirmUntil = 0f;
+                Refill(s);
+            };
+            return;
+        }
+        if (running)
+        {
+            var pause = state == "printing";
+            Set(s.a, pause ? "Pause" : "Resume", pause ? Ui.BgLight : Ui.AccentDim);
+            s.aAct = () => StartCoroutine(Post(s, $"/api/printers/{name}/action",
+                                               pause ? "{\"action\":\"pause\"}" : "{\"action\":\"resume\"}",
+                                               pause ? "Pausing…" : "Resuming…"));
+            Set(s.b, "Cancel…", Ui.BgLight);
+            s.bAct = () =>
+            {
+                s.confirmUntil = Time.unscaledTime + 8f;                // the question goes away by itself
+                Refill(s);
+            };
+            return;
+        }
+        if (state == "offline" || state == "starting")
+        {
+            Set(s.a, null, Ui.BgLight);
+            Set(s.b, null, Ui.BgLight);
+            return;
+        }
+        // Idle, finished, cancelled, error. Only his own press marks a bed clear -- never inferred
+        // (core/print_farm.py): the farm starts the next job on a clear bed.
+        var clear = (bool?)p["bed_clear"] == true;
+        Set(s.a, clear || p["job"] is JObject ? null : "Bed is clear", Ui.AccentDim);
+        s.aAct = () => StartCoroutine(Post(s, $"/api/printers/{name}/bed-clear", "{}", "Bed clear. The next job can start here.",
+                                           () => s.last["bed_clear"] = true));
+        var mat = (string)p["filament"];
+        Set(s.b, (string.IsNullOrEmpty(mat) ? "Set filament" : mat.ToUpperInvariant().Replace("_", " ")) + "  ›", Ui.BgLight);
+        s.bAct = () =>
+        {
+            if (_materials.Count == 0) return;
+            var next = _materials[(_materials.IndexOf(mat ?? "") + 1) % _materials.Count];
+            StartCoroutine(Post(s, $"/api/printers/{name}/filament", "{\"material\":\"" + next + "\"}", null,
+                                () => s.last["filament"] = next));
+        };
+    }
+
+    void Refill(Station s)
+    {
+        if (s.last != null) Fill(s, s.last);
+    }
+
+    IEnumerator Post(Station s, string path, string json, string said, Action done = null)
+    {
+        s.busy = true;
+        Refill(s);
+        using (var req = new UnityWebRequest(Http() + path, "POST")
+        {
+            uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(json)),
+            downloadHandler = new DownloadHandlerBuffer(),
+            timeout = 30,
+        })
+        {
+            req.SetRequestHeader("Content-Type", "application/json");
+            req.SetRequestHeader("Authorization", "Bearer " + Token());
+            yield return req.SendWebRequest();
+            s.busy = false;
+            if (req.result == UnityWebRequest.Result.Success)
+            {
+                done?.Invoke();
+                s.note = said == null ? null : $"<color={Ui.Hex(Ui.Accent)}>{said}</color>";
+            }
+            else
+            {
+                var why = req.downloadHandler?.text;
+                try { why = (string)JObject.Parse(why)["detail"] ?? why; }
+                catch (Exception) { why = req.error; }
+                s.note = $"<color={Ui.Hex(Ui.Red)}>{Ui.Clip(why, 30)}</color>";
+                Debug.Log($"[Jarvis] farm {path}: {req.responseCode} {why}");
+            }
+            s.noteUntil = Time.unscaledTime + 6f;
+        }
+        Refill(s);
+        _nextFleet = Mathf.Min(_nextFleet, Time.unscaledTime + 1f);    // see what the printer does next
+    }
+
+    // --- the queue ---------------------------------------------------------------------------
+
+    const float QueueW = 0.42f;
+
+    void ToggleQueue()
+    {
+        if (_queuePanel != null)
+        {
+            Destroy(_queuePanel.gameObject);
+            _queuePanel = null;
+            return;
+        }
+        // To the right of the printers, turned a little towards him.
+        var right = 0f;
+        foreach (var s in _list) right = Mathf.Max(right, s.root.localPosition.x);
+        _queuePanel = Ui.Node(_root, "queue", new Vector3(right + CardW * 0.5f + 0.05f + QueueW * 0.5f, CardY, -0.08f),
+                              Quaternion.Euler(0f, 25f, 0f));
+        DrawQueue();
+        _nextQueue = 0f;
+    }
+
+    void DrawQueue()
+    {
+        for (var i = _queuePanel.childCount - 1; i >= 0; i--) Destroy(_queuePanel.GetChild(i).gameObject);
+        var rows = Mathf.Min(_jobs.Count, 8);
+        var top = CardH * 0.5f;
+        var h = 0.065f + Mathf.Max(1, rows) * 0.05f;
+        Ui.Quad(_queuePanel, "bg", new Vector3(0f, top - h * 0.5f, 0f), new Vector2(QueueW, h), Ui.Bg, order: 0);
+        Ui.Quad(_queuePanel, "edge", new Vector3(0f, top - 0.002f, -0.0005f), new Vector2(QueueW, 0.004f), Ui.Accent);
+        const float L = -QueueW * 0.5f + 0.012f;
+        Ui.Label(_queuePanel, "Print queue", new Vector3(L, top - 0.012f, -0.002f), 0.02f, Ui.Text);
+        var y = top - 0.05f;
+        if (_jobs.Count == 0)
+            Ui.Label(_queuePanel, "Nothing waiting. \"Print it\" from the studio,\nor ask Jarvis to queue a model.",
+                     new Vector3(L, y + 0.01f, -0.002f), 0.015f, Ui.Dim);
+        for (var i = 0; i < rows; i++)
+        {
+            var j = _jobs[i];
+            var id = (int)j["id"];
+            var status = (string)j["status"];
+            var where = (string)j["printer"];
+            var step = (string)j["step"];
+            var detail = status == "queued"
+                ? $"waiting · {((string)j["material"] ?? "any filament").ToUpperInvariant().Replace("_", " ")} · {(string)j["location"]}"
+                : status + (string.IsNullOrEmpty(step) ? "" : $" ({step})") + (where != null ? " on " + where : "");
+            var color = status == "printing" ? Ui.Green : status == "preparing" ? Ui.Amber : Ui.Text;
+            Ui.Label(_queuePanel, $"#{id}  {Ui.Clip((string)j["name"], 26)}\n<color={Ui.Hex(Ui.Dim)}>{Ui.Clip(detail, 40)}</color>",
+                     new Vector3(L, y + 0.012f, -0.002f), 0.015f, color);
+            if (status == "queued")
+                Ui.Button(_queuePanel, "Remove", new Vector3(QueueW * 0.5f - 0.05f, y - 0.004f, -0.002f), new Vector2(0.08f, 0.032f),
+                          () => StartCoroutine(Drop(id)), Ui.BgLight, 0.014f);
+            y -= 0.05f;
+        }
+    }
+
+    IEnumerator Drop(int id)
+    {
+        using (var req = UnityWebRequest.Delete($"{Http()}/api/printers/queue/{id}"))
+        {
+            req.SetRequestHeader("Authorization", "Bearer " + Token());
+            req.timeout = 20;
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success) Debug.Log($"[Jarvis] farm: drop job {id}: {req.responseCode} {req.error}");
+        }
+        _nextQueue = 0f;
     }
 
     /// Development: square it up to the headset's view (see DeskBoard.PlaceForView).

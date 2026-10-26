@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 from manifold3d import CrossSection, Manifold
 
+from . import studio_code
 from . import studio_components as comps
 
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ BENCH = (600, 400)
 BED = (250, 250, 260)            # Kobra 3
 SEG = 48                          # circle segments for printable round things
 KINDS = ("box", "cylinder", "cone", "sphere", "wedge", "tube", "plate", "project_box", "lid",
-         "standoff", "gusset", "cradle", "board")
+         "standoff", "gusset", "cradle", "board", "code")
 PRIMITIVES = ("box", "cylinder", "cone", "sphere", "wedge", "tube", "plate")
 DEFAULT_SIZE = {"box": [20, 20, 20], "cylinder": [20, 20, 20], "cone": [20, 20, 20], "sphere": [20, 20, 20],
                 "wedge": [20, 20, 20], "tube": [20, 20, 20], "plate": [60, 40, 3]}
@@ -157,6 +158,7 @@ def _current(conn, cfg) -> sqlite3.Row:
 
 def load(cfg) -> tuple[dict, dict]:
     """(design row as dict, document) for the current design, creating one if there's none."""
+    studio_code.configure(Path(getattr(cfg, "generated_media_path", None) or "generated") / "studio")
     with closing(_conn(cfg.db_path)) as conn:
         row = _current(conn, cfg)
     if row is None:
@@ -278,6 +280,19 @@ def _local_geom(p: dict) -> Manifold:
     q = p.get("params") or {}
     if min(w, d, h) <= 0:
         raise StudioError(f"{p['name']} has a zero or negative size")
+    if k == "code":
+        # The script's own shape, footprint centred and base on z 0 like every other part, then
+        # stretched if he resized it by hand (its natural size is what the script makes).
+        try:
+            m, bb = studio_code.build(q.get("script", ""), q.get("vars") or {})
+        except studio_code.CodeError as e:
+            raise StudioError(f"{p['name']}: {e}") from None
+        nat = [bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]]
+        m = m.translate((-(bb[0] + bb[3]) / 2, -(bb[1] + bb[4]) / 2, -bb[2]))
+        scale = [w / nat[0] if nat[0] > 1e-6 else 1, d / nat[1] if nat[1] > 1e-6 else 1, h / nat[2] if nat[2] > 1e-6 else 1]
+        if any(abs(s_ - 1) > 1e-4 for s_ in scale):
+            m = m.scale(tuple(scale))
+        return m
     if k in ("box", "plate", "board"):
         return _rounded_rect(w, d, h, float(q.get("corner_r", 0)))
     if k == "cylinder":
@@ -500,10 +515,25 @@ def _checks(doc: dict) -> list[str]:
     ghosts = [p for p in doc["parts"] if p["role"] == "ghost"]
     for i, g in enumerate(ghosts):        # two boards in the same space
         for h in ghosts[i + 1:]:
+            if g.get("feature") and g.get("feature") == h.get("feature"):
+                continue                      # pieces of one placed part (a servo's body and its shaft)
             a, b = part_geom(g).bounding_box(), part_geom(h).bounding_box()
             if all(min(a[k + 3], b[k + 3]) - max(a[k], b[k]) > 0.5 for k in range(2)) and                     min(a[5], b[5]) - max(a[2], b[2]) > -12:
                 out.append(f"{g['name']} and {h['name']} overlap -- move one (or mount it toward another wall)")
     for b in bodies(doc):
+        if b["role"] == "hole":
+            out.append(f"{b['parts'][0]['name']} ({b['id']}) is a hole that isn't in any part's group, so it cuts "
+                       "nothing -- add it with into:<part> or {op:'cut', target, ids}")
+            continue
+        if b["role"] == "body":
+            solids = [part_geom(p) for p in b["parts"] if p["role"] != "hole"]
+            if solids:
+                from manifold3d import OpType
+                union = Manifold.batch_boolean(solids, OpType.Add) if len(solids) > 1 else solids[0]
+                for h in (p for p in b["parts"] if p["role"] == "hole" and not str(p.get("feature") or "").endswith("-cut")):
+                    if (union ^ part_geom(h)).volume() < 0.01:
+                        out.append(f"{h['name']} ({h['id']}) cuts nothing -- it doesn't overlap any solid in "
+                                   f"{b.get('name') or b['id']}")
         if b["role"] not in ("body", "solid"):
             continue
         name = b.get("name") or b["parts"][0]["name"]
@@ -532,7 +562,10 @@ def summary(cfg) -> dict:
         bb = p["bbox"]
         where = f"x {bb[0][0]:.0f}..{bb[1][0]:.0f}, y {bb[0][1]:.0f}..{bb[1][1]:.0f}, z {bb[0][2]:.0f}..{bb[1][2]:.0f}" if bb else "?"
         lines.append(f"{p['id']} {p['name']} [{p['kind']}, {p['role']}{', in ' + p['group'] if p['group'] else ''}] "
-                     f"size {'x'.join(f'{s:g}' for s in p['size'])} mm, rot {p['rot']}, spans {where}")
+                     f"size {'x'.join(f'{s:g}' for s in p['size'])} mm, rot {p['rot']}, spans {where}"
+                     + (f", vars {json.dumps((p.get('params') or {}).get('vars') or {})}" if p["kind"] == "code" else "")
+                     + (f", library part {(p.get('params') or {}).get('part')} (feature {p.get('feature')})"
+                        if (p.get("params") or {}).get("part") else ""))
     return {"design": st["design"], "bench_mm": [st["bench"]["w_mm"], st["bench"]["d_mm"]],
             "selected": st["selection"], "parts": lines,
             "groups": {g: v.get("name") for g, v in st["groups"].items()},
@@ -562,6 +595,8 @@ def _expand(doc: dict, ids) -> list[dict]:
     for i in ids or []:
         i = str(i)
         hits = [p for p in doc["parts"] if p["id"] == i or p.get("group") == i]
+        if not hits:
+            hits = [p for p in doc["parts"] if p.get("feature") == i]
         if not hits:
             hits = [p for p in doc["parts"] if p["name"].lower() == i.lower()]
         if not hits:
@@ -641,6 +676,16 @@ def apply_ops(doc: dict, ops: list[dict], cfg=None) -> tuple[dict, list]:
             raise StudioError(f"unknown op {name!r} -- one of {', '.join(sorted(OPS))}")
         if "ids" not in op and "id" not in op and name in SELECTION_OPS and sel:
             op = {**op, "ids": sel}
+        if name in ("place_part", "pocket") and cfg is not None and op.get("part"):
+            from . import studio_parts
+            ref = str(op["part"])
+            ghost = next((p for p in doc["parts"] if p.get("feature") == ref and (p.get("params") or {}).get("part")), None)
+            lib = studio_parts.get(cfg.db_path, ghost["params"]["part"] if ghost else ref)
+            if lib is not None:
+                if lib["status"] != "ready":
+                    raise StudioError(f"{lib['name']} is still {lib['status']} -- wait for its research to finish"
+                                      + (f" ({lib['error']})" if lib.get("error") else ""))
+                op = {**op, "_spec": lib["spec"], "_part_id": lib["id"]}
         results.append(fn(doc, op) or {"ok": True})
     return doc, results
 
@@ -655,6 +700,32 @@ def _op_add(doc, op):
     size = list(size) + DEFAULT_SIZE[kind][len(size):]
     at = op.get("at") or op.get("pos") or [0, 0]
     pos = [float(at[0]), float(at[1]), float(at[2]) if len(at) > 2 else 0.0]
+    target = op.get("into") or (op.get("on") if op.get("hole") else None)
+    if target is not None:
+        # A hole cut INTO a part: Jack's 2026-10-25 hexapod came out a plain plate because the brain
+        # put servo pockets "on" little pucks -- "on" stacks on top, and a hole only cuts its own
+        # group -- so nothing reached the plate. A hole aimed at a part now sinks into it from its top
+        # face (or right through) and joins its group, so it always cuts what was meant.
+        tparts = _expand(doc, target)
+        bb = _union_bbox(tparts)
+        off = list(op.get("offset") or [0, 0]) + [0, 0]
+        cx = float(at[0]) if op.get("at") else float((bb[0] + bb[3]) / 2) + float(off[0])
+        cy = float(at[1]) if op.get("at") else float((bb[1] + bb[4]) / 2) + float(off[1])
+        if op.get("through"):
+            size[2] = float(bb[5] - bb[2]) + 0.4
+            z = float(bb[2]) - 0.2
+        elif op.get("at") and len(op["at"]) > 2:
+            z = float(op["at"][2])
+        else:
+            z = float(bb[5]) - float(size[2]) + 0.01      # flush with the top face, cutting down
+        params = dict(op.get("params") or {})
+        for k in ("top_d", "wall", "corner_r"):
+            if k in op:
+                params[k] = op[k]
+        p = _add_part(doc, kind, size, [cx, cy, z], op.get("rot"), "hole" if op.get("hole", True) else "solid",
+                      op.get("name"), params)
+        _group_of(doc, tparts + [p])
+        return {"added": p["id"], "name": p["name"], "cuts_into": [t["id"] for t in tparts]}
     if "on" in op:   # stack on top of another part, optionally offset from its centre
         bb = _union_bbox(_expand(doc, op["on"]))
         off = list(op.get("offset") or [0, 0]) + [0, 0]
@@ -746,6 +817,135 @@ def _op_hole(doc, op):
             if not on and not p.get("color"):
                 p["color"] = _color(doc)
     return {"holes" if on else "solids": [p["id"] for p in parts]}
+
+
+def _code_natural(script: str, variables: dict) -> list[float]:
+    try:
+        _, bb = studio_code.build(script, variables)
+    except studio_code.CodeError as e:
+        raise StudioError(str(e)) from None
+    return [round(bb[3] - bb[0], 3), round(bb[4] - bb[1], 3), round(bb[5] - bb[2], 3)]
+
+
+def _op_code(doc, op):
+    """{op:'code', name, script, vars:{name: value}, at, rot, hole, into, on}: a part written as build123d code."""
+    script, variables = op.get("script", ""), dict(op.get("vars") or {})
+    size = _code_natural(script, variables)
+    params = {"script": script, "vars": variables}
+    if op.get("into") is not None:
+        tparts = _expand(doc, op["into"])
+        bb = _union_bbox(tparts)
+        at = op.get("at")
+        off = list(op.get("offset") or [0, 0]) + [0, 0]
+        pos = [float(at[0]) if at else float((bb[0] + bb[3]) / 2) + float(off[0]),
+               float(at[1]) if at else float((bb[1] + bb[4]) / 2) + float(off[1]),
+               float(at[2]) if at and len(at) > 2 else float(bb[5]) - size[2] + 0.01]
+        p = _add_part(doc, "code", size, pos, op.get("rot"), "hole" if op.get("hole", True) else "solid", op.get("name"), params)
+        _group_of(doc, tparts + [p])
+        return {"added": p["id"], "name": p["name"], "size": size, "cuts_into": [t["id"] for t in tparts]}
+    at = op.get("at") or [0, 0]
+    pos = [float(at[0]), float(at[1]), float(at[2]) if len(at) > 2 else 0.0]
+    if op.get("on") is not None:
+        bb = _union_bbox(_expand(doc, op["on"]))
+        off = list(op.get("offset") or [0, 0]) + [0, 0]
+        pos = [float((bb[0] + bb[3]) / 2) + float(off[0]), float((bb[1] + bb[4]) / 2) + float(off[1]), float(bb[5]) - 0.2]
+    p = _add_part(doc, "code", size, pos, op.get("rot"), "hole" if op.get("hole") else "solid", op.get("name"), params)
+    return {"added": p["id"], "name": p["name"], "size": size}
+
+
+def _op_vars(doc, op):
+    """{op:'vars', id, set:{name: value}} (and optionally script): change a code part's variables and rebuild it."""
+    parts = [p for p in _expand(doc, op.get("ids") or op.get("id")) if p["kind"] == "code"]
+    if not parts:
+        raise StudioError("vars changes a code part -- give its id")
+    out = []
+    for p in parts:
+        q = dict(p["params"])
+        q["vars"] = {**(q.get("vars") or {}), **dict(op.get("set") or {})}
+        if op.get("script"):
+            q["script"] = op["script"]
+        old_size = p["size"]
+        size = _code_natural(q["script"], q["vars"])
+        # Keep its base and centre where they were; it grows or shrinks around them.
+        p["params"], p["size"] = q, size
+        out.append({"id": p["id"], "vars": q["vars"], "size": size, "was": old_size})
+    return {"changed": out}
+
+
+def _placement(doc, op) -> tuple[np.ndarray, np.ndarray, str | None]:
+    """Where a library part goes: (rotation matrix, position, feature id of an already-placed ghost)."""
+    ref = op.get("part")
+    placed = [p for p in doc["parts"] if p.get("feature") == ref and (p.get("params") or {}).get("placement")]
+    if placed:
+        pl = placed[0]["params"]["placement"]
+        return _rot_matrix(pl["rot"]), np.array(pl["at"], dtype=float), ref
+    at = op.get("at") or [0, 0, 0]
+    pos = np.array([float(at[0]), float(at[1]), float(at[2]) if len(at) > 2 else 0.0])
+    if op.get("on") is not None:
+        bb = _union_bbox(_expand(doc, op["on"]))
+        off = list(op.get("offset") or [0, 0]) + [0, 0]
+        pos = np.array([(bb[0] + bb[3]) / 2 + float(off[0]), (bb[1] + bb[4]) / 2 + float(off[1]), bb[5]])
+    return _rot_matrix(op.get("rot") or [0, 0, 0]), pos, None
+
+
+def _place_prims(doc, prims, R, P, role, name_prefix, feature, group=None, color=None, extra=None) -> list[dict]:
+    made = []
+    for prim in prims:
+        Rl = _rot_matrix(prim.get("rot") or [0, 0, 0])
+        pos = R @ np.array(prim["at"], dtype=float) + P
+        p = _add_part(doc, prim["kind"], prim["size"], pos.tolist(), _euler(R @ Rl), role,
+                      f"{name_prefix} {prim.get('label') or prim['kind']}", params=dict(extra or {}),
+                      group=group, feature=feature, color=color)
+        made.append(p)
+    return made
+
+
+def _op_place_part(doc, op):
+    """{op:'place_part', part:<library id>, at|on, rot, name}: a see-through ghost of a real part to design around."""
+    spec = op.get("_spec")
+    if spec is None:
+        raise StudioError(f"{op.get('part')!r} isn't in the parts library -- research it first (parts_research)")
+    R, P, _ = _placement(doc, {k: v for k, v in op.items() if k != "part"})
+    feature = f"{op['_part_id']}-{_new_id(doc, 'f')}"
+    name = op.get("name") or spec["name"]
+    extra = {"part": op["_part_id"], "placement": {"at": P.round(3).tolist(), "rot": _euler(R)}}
+    made = _place_prims(doc, spec["envelope"], R, P, "ghost", name, feature, color=[0.2, 0.8, 0.9], extra=extra)
+    pts = [{"name": a["name"], "at": (R @ np.array(a["at"]) + P).round(2).tolist()} for a in spec.get("attach_points", [])]
+    return {"placed": spec["name"], "feature": feature, "ghosts": [p["id"] for p in made], "attach_points": pts,
+            "note": "move/rotate it with ids:[feature]; pocket it into a part with {op:'pocket', part:<feature>, target}"}
+
+
+def _op_pocket(doc, op):
+    """{op:'pocket', part:<placed ghost feature, or library id + at/rot>, target}: cut what the part needs to sit
+    in the target -- its researched cutout (body + clearance, ears, screw pilots, cable exit) -- as holes."""
+    if not op.get("target"):
+        raise StudioError("pocket needs a target: the part to cut the pocket into")
+    spec = op.get("_spec")
+    R, P, feature = _placement(doc, op)
+    if spec is None and feature:
+        raise StudioError("that part's library entry is missing -- re-research it")
+    if spec is None:
+        raise StudioError(f"{op.get('part')!r} isn't in the parts library or on the bench")
+    if not spec.get("cutout"):
+        raise StudioError(f"{spec['name']} has no cutout in its spec -- re-research it, or cut a pocket by hand")
+    tparts = _expand(doc, op["target"])
+    holes = _place_prims(doc, spec["cutout"], R, P, "hole", spec["name"] + " cut",
+                         (feature or op["_part_id"]) + "-cut")
+    gid = _group_of(doc, tparts + holes)
+    return {"pocketed": spec["name"], "into": [t["id"] for t in tparts], "holes": [h["id"] for h in holes], "group": gid}
+
+
+def _op_cut(doc, op):
+    """{op:'cut', target, ids}: these parts become holes in the target (joined into its group)."""
+    if not op.get("target"):
+        raise StudioError("cut needs a target: the part the holes go into")
+    tparts = _expand(doc, op["target"])
+    tools = [p for p in _expand(doc, op.get("ids") or op.get("id")) if p not in tparts]
+    if not tools:
+        raise StudioError("cut needs the parts to cut with (ids)")
+    for p in tools:
+        p["role"] = "hole"
+    return {"group": _group_of(doc, tparts + tools), "holes": [p["id"] for p in tools]}
 
 
 def _op_group(doc, op):
@@ -1205,8 +1405,9 @@ def _op_drill(doc, op):
 OPS = {"add": _op_add, "set": _op_set, "move": _op_move, "resize": _op_resize, "rotate": _op_rotate, "hole": _op_hole,
        "group": _op_group, "ungroup": _op_ungroup, "duplicate": _op_duplicate, "delete": _op_delete, "align": _op_align,
        "name": _op_name, "bench": _op_bench, "material": _op_material, "project_box": _op_project_box,
-       "mount": _op_mount, "gusset": _op_gusset, "brace": _op_gusset, "drill": _op_drill}
-SELECTION_OPS = {"move", "rotate", "hole", "group", "ungroup", "duplicate", "delete", "align", "resize", "set"}
+       "mount": _op_mount, "gusset": _op_gusset, "brace": _op_gusset, "drill": _op_drill, "cut": _op_cut,
+       "code": _op_code, "vars": _op_vars, "place_part": _op_place_part, "pocket": _op_pocket}
+SELECTION_OPS = {"move", "rotate", "hole", "cut", "group", "ungroup", "duplicate", "delete", "align", "resize", "set"}
 
 
 def edit(cfg, ops: list[dict], source: str = "headset") -> dict:

@@ -79,8 +79,11 @@ def _call_tool(name: str, arguments: dict) -> str:
         # Generous timeout: some real tool calls behind this are genuinely slow (Era
         # does live bank lookups, IMAP search walks the mailbox). Better to wait than
         # to hand the model a spurious failure it might then report as fact.
+        # studio_review is a second model looking at a picture of the design: usually
+        # ~30 s, but it has taken ~3 minutes, so it gets longer (it caps itself at 240 s).
         resp = httpx.post(
-            url, json=payload, headers={"Authorization": f"Bearer {token}"}, timeout=120.0,
+            url, json=payload, headers={"Authorization": f"Bearer {token}"},
+            timeout=300.0 if name == "studio_review" else 120.0,
         )
         resp.raise_for_status()
         return resp.json().get("result", "")

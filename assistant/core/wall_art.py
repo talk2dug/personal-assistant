@@ -206,6 +206,17 @@ def _sizes(landscape: bool | None = None) -> list[tuple]:
     return out
 
 
+def _std(size: str) -> str:
+    """'7x5' / '5X7' -> '5x7', the METAL_SIZES key."""
+    return "x".join(f"{v:g}" for v in sorted(float(x) for x in size.lower().split("x")))
+
+
+def _shape(n: int) -> tuple[int, int]:
+    """n panels as rows x cols, wider than tall: 8 -> 2x4, 6 -> 2x3, 9 -> 3x3."""
+    rows = max(r for r in range(1, int(math.sqrt(n)) + 1) if n % r == 0)
+    return rows, n // rows
+
+
 def _single(w: float, h: float) -> Layout:
     return Layout(f"single {min(w, h):g}x{max(w, h):g}", [Tile(0, 0, w, h)])
 
@@ -272,10 +283,21 @@ def set_layout(db_path: str, pid: int | None, kind: str = "single", mode: str | 
     """Lay out the piece. mode 'split' (one picture across the panels) or 'set' (one per panel);
     a single print is always 'single'. sizes: exact print sizes for a stepped/custom row."""
     p = _need(db_path, pid)
+    sizes = [str(s).lower().replace(" ", "").replace("by", "x") for s in sizes or []] or None
     if sizes:
-        bad = [s for s in sizes if "x".join(f"{v:g}" for v in sorted(float(x) for x in s.lower().split("x"))) not in METAL_SIZES]
+        bad = [s for s in sizes if _std(s) not in METAL_SIZES]
         if bad:
             raise WallArtError(f"not a size Lumaprints makes: {', '.join(bad)}")
+    if sizes and kind == "grid":
+        # "Eight 5x7s on a grid" is the size he named, rows x cols of it. 2026-10-27 it came back as
+        # a stepped row of eight (sizes always meant a row) or as 24x24s (the biggest that fit).
+        if len(set(map(_std, sizes))) > 1:
+            raise WallArtError("a grid is one size of panel -- use kind 'stepped' for mixed sizes")
+        if len(sizes) > 1 and rows * cols != len(sizes):
+            rows, cols = _shape(len(sizes))
+        a, b = (float(v) for v in sizes[0].split("x"))
+        layout = tiled_prints.grid(rows, cols, _std(sizes[0]), 1.5 if gap is None else gap, landscape=a > b)
+    elif sizes:
         layout = tiled_prints.stepped(tuple(sizes), 1.5 if gap is None else gap) if len(sizes) > 1 else \
             _single(*tiled_prints._dims(sizes[0], landscape=(p.get("wall_w_in") or 1) >= (p.get("wall_h_in") or 1)))   # noqa: SLF001
     else:
@@ -391,6 +413,46 @@ def render(db_path: str, pid: int | None, prompt: str | None = None, prompts: li
     return {"round": rnd, "renders": started, "status": "rendering",
             "note": ("QUEUED on simrig, not finished: about 30 s per picture. Do NOT tell him it's on his wall until "
                      "wall_art get shows an image on the panels.")}
+
+
+def use_art(db_path: str, pid: int | None, pieces: list[dict]) -> dict:
+    """Hang his EXISTING art instead of rendering (Jack 2026-10-27: print-station's mockup tool, in the
+    headset). pieces are design_assets rows ({"path", "title"}): one for a single/split piece, or one per
+    panel of a set (repeated in turn if there are fewer). It's a round like any other -- choose/Earlier
+    work -- and it is on his wall at the next poll, no simrig involved."""
+    p = _need(db_path, pid)
+    if not pieces:
+        raise WallArtError("which piece? none was found")
+    if not p.get("layout"):
+        set_layout(db_path, p["id"], "single")
+        p = get(db_path, p["id"])
+    if len(pieces) == 1 and p["mode"] == "set":
+        # one piece on a grid is split across the panels, as print-station did -- not a copy on each
+        with closing(_conn(db_path)) as conn:
+            _touch(conn, p["id"], mode="split")
+        p = get(db_path, p["id"])
+    panels = [-1] if p["mode"] in ("single", "split") else [t["i"] for t in p["layout"]["tiles"]]
+    rnd = p["round"] + 1
+    out = os.path.join(WORK_DIR, str(p["id"]))
+    os.makedirs(out, exist_ok=True)
+    with closing(_conn(db_path)) as conn:
+        for n, panel in enumerate(panels):
+            piece = pieces[n % len(pieces)]
+            img = cv2.imread(piece["path"], cv2.IMREAD_COLOR)
+            if img is None:
+                raise WallArtError(f"couldn't read {piece.get('title') or piece['path']}")
+            s = 2400 / max(img.shape[:2])
+            if s < 1:
+                img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+            cur = conn.execute("INSERT INTO wall_renders (project_id, round, panel, prompt, status, width, height, created_at) "
+                               "VALUES (?, ?, ?, ?, 'done', ?, ?, ?)",
+                               (p["id"], rnd, panel, f"his art: {piece.get('title') or os.path.basename(piece['path'])}",
+                                img.shape[1], img.shape[0], _now()))
+            file = os.path.join(out, f"art_{cur.lastrowid}.jpg")
+            cv2.imwrite(file, img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            conn.execute("UPDATE wall_renders SET file = ? WHERE id = ?", (file, cur.lastrowid))
+        _touch(conn, p["id"], round=rnd, status="designing")
+    return state(db_path, p["id"])
 
 
 def render_blocker(db_path: str) -> str | None:

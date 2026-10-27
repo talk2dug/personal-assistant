@@ -113,3 +113,29 @@ def test_a_render_that_fails_at_once_is_reported(dbp, tmp_path):
     with pytest.raises(wa.WallArtError, match="failed straight away"):
         wa.render(dbp, None, prompt="icebergs", bridge=Failing(), wait=2)
 
+
+
+def test_a_grid_of_a_named_size_is_that_size_not_a_row_or_the_biggest(dbp):
+    # 2026-10-27 "eight 5x7s on a grid" came back as a stepped row of eight, then as 24x24s
+    wa.start(dbp, "t")
+    p = wa.set_layout(dbp, None, "grid", rows=2, cols=4, sizes=["5x7"])
+    assert p["layout"]["name"] == "2x4 grid of 5x7"
+    assert {(t["w"], t["h"]) for t in p["layout"]["tiles"]} == {(5, 7)}
+    p = wa.set_layout(dbp, None, "grid", sizes=["5x7"] * 8)
+    assert p["layout"]["name"] == "2x4 grid of 5x7"
+    p = wa.set_layout(dbp, None, "grid", rows=1, cols=3, sizes=["7x5"])
+    assert p["layout"]["tiles"][0]["w"] == 7                       # '7x5' is landscape
+    with pytest.raises(wa.WallArtError):
+        wa.set_layout(dbp, None, "grid", rows=1, cols=2, sizes=["5x7", "8x10"])
+
+
+def test_his_own_art_hangs_split_across_a_grid(dbp, tmp_path, monkeypatch):
+    monkeypatch.setattr(wa, "WORK_DIR", str(tmp_path / "wa"))
+    art = str(tmp_path / "a.png")
+    cv2.imwrite(art, np.full((400, 600, 3), 90, np.uint8))
+    wa.start(dbp, "t")
+    wa.set_layout(dbp, None, "grid", rows=2, cols=2, sizes=["12x12"])
+    s = wa.use_art(dbp, None, [{"path": art, "title": "A"}])
+    assert s["project"]["mode"] == "split"
+    assert all(p.get("image") for p in s["panels"])
+    assert len({tuple(p["uv"]) for p in s["panels"]}) == 4         # each panel its own part

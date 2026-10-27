@@ -532,17 +532,20 @@ export default function Studio() {
   }
 
   // How the parts print (print_farm settings): blank = his saved default for that filament.
-  const [popts, setPopts] = useState({ material: '', quality: 'standard', orient: 'auto', adhesion: '', supports: '', infill: '', walls: '', first_layer: '' })
+  const [popts, setPopts] = useState({ material: '', quality: 'standard', orient: 'auto', adhesion: '', supports: '', infill: '', walls: '', first_layer: '', printer: '', only: '' })
+  const [fleet, setFleet] = useState([])      // his printers, for "print it on that one"
   const planBody = (o) => {
     const settings = {}
     for (const k of ['orient', 'adhesion', 'supports', 'first_layer']) if (o[k]) settings[k] = o[k]
     if (o.infill !== '') settings.infill = Number(o.infill)
     if (o.walls !== '') settings.walls = Number(o.walls)
     if (o.adhesion === 'brim' && o.brim_mm) settings.brim_mm = Number(o.brim_mm)
-    return { material: o.material || undefined, quality: o.quality, settings }
+    return { material: o.material || undefined, quality: o.quality, settings, printer: o.printer || undefined,
+      parts: o.only === 'selected' && selIds.length ? selIds : undefined }
   }
   const printPlan = async (o = popts) => {
     setPlan((p) => ({ ...(p || {}), busy: true, error: null }))
+    if (!fleet.length) api.printers().then((r) => setFleet(r.printers || [])).catch(() => {})
     try { setPlan(await api.studioPrint(planBody(o))) } catch (e) { setPlan({ error: e.body?.detail || e.message }) }
   }
   const setOpt = (k, v) => {
@@ -589,7 +592,8 @@ export default function Studio() {
             title="STL, 3MF, STEP or a zip of them">{importing ? 'Importing…' : 'Import file…'}</button>
           <input ref={fileRef} type="file" multiple accept=".stl,.3mf,.step,.stp,.zip" hidden
             onChange={(e) => importFiles(e.target.files)} />
-          <button type="button" className="std-btn primary" onClick={() => printPlan()}>Print…</button>
+          <button type="button" className="std-btn primary" title={selIds.length ? 'Prints the selected parts' : 'Prints everything on the bench'}
+            onClick={() => { const o = { ...popts, only: selIds.length ? 'selected' : '' }; setPopts(o); printPlan(o) }}>Print…</button>
         </div>
         {designer?.job?.status === 'running' && (
           <div className="std-designer">
@@ -639,8 +643,12 @@ export default function Studio() {
               {plan.error && <div className="std-err">{plan.error}</div>}
               {!plan.done && (
                 <div className="std-popts">
+                  <PrintOpt label="Parts" value={popts.only} onChange={(v) => setOpt('only', v)}
+                    options={[['', 'Everything on the bench'], ...(selIds.length ? [['selected', `Selected (${selIds.length})`]] : [])]} />
+                  <PrintOpt label="Printer" value={popts.printer} onChange={(v) => setOpt('printer', v)}
+                    options={[['', 'Any that fits'], ...fleet.map((p) => [p.name, `${p.name}${p.location ? ` · ${p.location}` : ''}${p.filament ? ` · ${p.filament}` : ''}`])]} />
                   <PrintOpt label="Filament" value={popts.material} onChange={(v) => setOpt('material', v)}
-                    options={[['', 'Design’s (PETG)'], ['petg', 'PETG'], ['rapid_petg', 'Rapid PETG'], ['pla', 'PLA'], ['pla_plus', 'PLA+'], ['rapid_pla', 'Rapid PLA'], ['pla_silk', 'Silk PLA'], ['abs', 'ABS'], ['tpu', 'TPU']]} />
+                    options={[['', popts.printer ? 'What’s loaded' : 'Design’s (PETG)'], ['petg', 'PETG'], ['rapid_petg', 'Rapid PETG'], ['pla', 'PLA'], ['pla_plus', 'PLA+'], ['rapid_pla', 'Rapid PLA'], ['pla_silk', 'Silk PLA'], ['abs', 'ABS'], ['tpu', 'TPU']]} />
                   <PrintOpt label="Quality" value={popts.quality} onChange={(v) => setOpt('quality', v)}
                     options={[['draft', 'Draft'], ['standard', 'Standard'], ['fine', 'Fine']]} />
                   <PrintOpt label="Which way up" value={popts.orient} onChange={(v) => setOpt('orient', v)}

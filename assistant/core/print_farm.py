@@ -94,6 +94,9 @@ def _conn(db_path: str) -> sqlite3.Connection:
     if "settings" not in cols:                     # 2026-10-26: per-job print settings (JSON)
         conn.execute("ALTER TABLE print_jobs ADD COLUMN settings TEXT")
         conn.commit()
+    if "pin" not in cols:                          # 2026-10-27: "print this part on that printer"
+        conn.execute("ALTER TABLE print_jobs ADD COLUMN pin TEXT")
+        conn.commit()
     return conn
 
 
@@ -381,7 +384,7 @@ def resolve_model(db_path: str, ref: str) -> dict | None:
 
 def add_job(db_path: str, source: str, name: str | None = None, material: str | None = None,
             quality: str = "standard", copies: int = 1, location: str = "any", priority: int = 0,
-            settings: dict | None = None) -> dict:
+            settings: dict | None = None, printer: str | None = None) -> dict:
     if not os.path.exists(source):
         raise ValueError(f"no file at {source}")
     if os.path.splitext(source)[1].lower() not in (".stl", ".3mf", ".obj", ".gcode"):
@@ -392,14 +395,26 @@ def add_job(db_path: str, source: str, name: str | None = None, material: str | 
     quality = quality if quality in QUALITIES else "standard"
     location = (location or "any").lower()
     own = validate_settings(settings)
+    pin = pin_printer(db_path, printer)
     with closing(_conn(db_path)) as conn:
-        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at, settings)
-                              VALUES (?,?,?,?,?,?,?,?,?)""",
+        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at, settings, pin)
+                              VALUES (?,?,?,?,?,?,?,?,?,?)""",
                            (name or os.path.splitext(os.path.basename(source))[0], source, mat, quality,
                             max(1, int(copies or 1)), location, int(priority or 0), _now(),
-                            json.dumps(own) if own else None))
+                            json.dumps(own) if own else None, pin))
         conn.commit()
         return get_job(db_path, cur.lastrowid)
+
+
+def pin_printer(db_path: str, ref: str | None) -> str | None:
+    """The printer a job must print on, from how he'd say it ("166", "kobra 1"); None = any that fits."""
+    if not ref or str(ref).strip().lower() in ("any", "auto", ""):
+        return None
+    p = printers.find(db_path, str(ref))
+    if p is None:
+        names = ", ".join(x["name"] for x in printers.all_printers(db_path))
+        raise ValueError(f"no printer {ref!r} -- one of {names}")
+    return p["name"]
 
 
 def get_job(db_path: str, job_id: int) -> dict | None:
@@ -605,9 +620,11 @@ def settings_args(settings: dict, adhesion: str, material: str, tune: dict) -> l
 
 
 def set_job_settings(db_path: str, job_ids: list[int], settings: dict, material: str | None = None,
-                     quality: str | None = None) -> list[dict]:
-    """Change how queued jobs will print (they're sliced when they start, so this takes effect)."""
+                     quality: str | None = None, printer: str | None = None) -> list[dict]:
+    """Change how queued jobs will print (they're sliced when they start, so this takes effect).
+    printer pins them to one printer; "any" unpins them."""
     changes = validate_settings(settings)
+    pin = pin_printer(db_path, printer) if printer else None
     mat = norm_material(material) if material else None
     if material and not mat:
         raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
@@ -629,6 +646,8 @@ def set_job_settings(db_path: str, job_ids: list[int], settings: dict, material:
             fields["material"] = mat
         if quality:
             fields["quality"] = quality
+        if printer:
+            fields["pin"] = pin
         _update_job(db_path, int(jid), **fields)
         out.append(get_job(db_path, int(jid)))
     return out
@@ -640,7 +659,10 @@ FREE_STATES = ("idle", "finished", "cancelled")
 
 
 def _fits(job: dict, printer: dict) -> bool:
-    if job["location"] not in ("any", "", None) and (printer.get("location") or "") != job["location"]:
+    if job.get("pin"):                              # a pinned job goes there or nowhere; where it is doesn't matter
+        if job["pin"] != printer["name"]:
+            return False
+    elif job["location"] not in ("any", "", None) and (printer.get("location") or "") != job["location"]:
         return False
     if job.get("material") and family(job["material"]) != family(printer.get("material")):
         return False

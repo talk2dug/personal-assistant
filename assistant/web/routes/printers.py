@@ -48,6 +48,7 @@ class NewJob(BaseModel):
     copies: int = 1
     where: str = "any"
     priority: int = 0
+    printer: str | None = None
 
 
 @router.post("/queue")
@@ -60,7 +61,7 @@ def add_to_queue(body: NewJob, request: Request):
     try:
         return print_farm.add_job(db_path, found["path"], name=found["name"], material=body.material,
                                   quality=body.quality, copies=body.copies, location=body.where,
-                                  priority=body.priority)
+                                  priority=body.priority, printer=body.printer)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
@@ -71,6 +72,7 @@ class JobSettings(BaseModel):
     settings: dict = {}
     material: str | None = None
     quality: str | None = None
+    printer: str | None = None
 
 
 @router.post("/queue/settings")
@@ -80,7 +82,7 @@ def queue_settings(body: JobSettings, request: Request):
     db_path = request.app.state.cfg.db_path
     ids = body.job_ids or ([j["id"] for j in print_farm.jobs(db_path) if j["status"] == "queued"] if body.all_queued else [])
     try:
-        return {"jobs": print_farm.set_job_settings(db_path, ids, body.settings, body.material, body.quality)}
+        return {"jobs": print_farm.set_job_settings(db_path, ids, body.settings, body.material, body.quality, body.printer)}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

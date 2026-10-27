@@ -1554,15 +1554,21 @@ def _printables(cfg) -> tuple[dict, list[tuple[dict, Manifold]]]:
 
 
 def print_plan(cfg, material: str | None = None, location: str = "home", parts: list[str] | None = None,
-               quality: str | None = None, settings: dict | None = None) -> dict:
+               quality: str | None = None, settings: dict | None = None, printer: str | None = None) -> dict:
     ctx, items = _printables(cfg)
     if parts:
         want = set(parts)
         items = [(b, m) for b, m in items if b["id"] in want or any(p["id"] in want for p in b["parts"])]
     if not items:
         raise StudioError("there's nothing printable on the bench yet")
-    from . import print_farm
-    mat = print_farm.norm_material(material or ctx["doc"].get("material") or "PETG")
+    from . import print_farm, printers
+    try:
+        pin = print_farm.pin_printer(cfg.db_path, printer)
+    except ValueError as e:
+        raise StudioError(str(e)) from None
+    loaded = (printers.find(cfg.db_path, pin) or {}).get("material") if pin else None
+    # On a chosen printer, "which filament" defaults to what's on it rather than the design's.
+    mat = print_farm.norm_material(material or loaded or ctx["doc"].get("material") or "PETG")
     if not mat:
         raise StudioError(f"unknown filament {material!r}")
     try:
@@ -1593,7 +1599,7 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
     if not files:
         raise StudioError("; ".join(problems) or "nothing printable")
     token = secrets.token_hex(4)
-    _print_tokens[token] = {"files": files, "material": mat, "location": (location or "home").lower(),
+    _print_tokens[token] = {"files": files, "material": mat, "location": (location or "home").lower(), "printer": pin,
                             "design": ctx["row"]["id"], "name": ctx["row"]["name"], "at": time.time(),
                             "quality": quality or "standard", "settings": chosen}
     eff = {**print_farm.BASE_SETTINGS, "orient": "auto", **print_farm.print_defaults(cfg.db_path).get("*", {}),
@@ -1602,11 +1608,17 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
            + f", adhesion {eff['adhesion']}" + (f" ({eff['brim_mm']:g} mm brim)" if eff["adhesion"] == "brim" else "")
            + f", supports {eff['supports']}" + (f", {eff['infill']}% infill" if eff.get("infill") is not None else "")
            + (f", {eff['walls']} walls" if eff.get("walls") else "") + (", gentle first layer" if eff["first_layer"] == "gentle" else ""))
-    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, at {location} -- {how}: " + "; ".join(lines)
+    if pin and loaded and print_farm.family(loaded) != print_farm.family(mat):
+        problems.append(f"{pin} has {loaded} loaded, not {mat} -- it waits until you load {mat} and tell me")
+    elif pin and not loaded:
+        problems.append(f"I don't know what filament is on {pin} -- tell me before it can start")
+    where = f"on {pin}" if pin else f"at {location}"
+    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, {where} -- {how}: " + "; ".join(lines)
             + (f". Problems: {'; '.join(problems)}" if problems else "")
-            + ". Each prints on whichever printer is idle with that filament once you mark its bed clear.")
+            + (f". They print on {pin} only, one at a time, each once you mark its bed clear." if pin else
+               ". Each prints on whichever printer is idle with that filament once you mark its bed clear."))
     return {"plan": plan, "token": token, "parts": files, "problems": problems, "settings": eff,
-            "quality": quality or "standard"}
+            "quality": quality or "standard", "printer": pin, "material": mat}
 
 
 def print_confirm(cfg, token: str) -> dict:
@@ -1620,11 +1632,13 @@ def print_confirm(cfg, token: str) -> dict:
         # best face before slicing, unless he chose otherwise.
         j = print_farm.add_job(cfg.db_path, f["path"], name=f"{job['name']}: {f['name']}", material=job["material"],
                                location=job["location"], quality=job.get("quality") or "standard",
-                               settings={"orient": "auto", **(job.get("settings") or {})})
+                               settings={"orient": "auto", **(job.get("settings") or {})},
+                               printer=job.get("printer"))
         queued.append({"job": j["id"], "name": f["name"]})
     return {"ok": True, "queued": queued,
-            "message": f"Queued {len(queued)} job{'s' if len(queued) != 1 else ''} ({job['material']}). "
-                       "They start when a matching printer's bed is marked clear."}
+            "message": f"Queued {len(queued)} job{'s' if len(queued) != 1 else ''} ({job['material']}"
+                       + (f", on {job['printer']} only). They start when its bed is marked clear." if job.get("printer") else
+                          "). They start when a matching printer's bed is marked clear.")}
 
 
 def _slug(s: str) -> str:

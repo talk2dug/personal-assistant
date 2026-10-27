@@ -10,6 +10,10 @@
 //   * Pins: named spots in the real world (spatial anchors, saved on the headset) where a feature lives
 //     -- "printers" over his actual printers in the living room. Placed once by moving the thing there;
 //     it comes back to the same spot every session. Same storage pattern as the desk and lamp pins.
+//   * Rooms: "this is the living room" pins a room where he's standing ("room:<name>" pins). The room
+//     he's in is the nearest room pin; with the pins he's standing by (within 2.5 m), it goes to Jarvis
+//     whenever it changes (OnWhere), so a question asked in the headset is answered for where he is.
+//     His printers are in the living room, so pinning them names the living room too if it isn't yet.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,6 +23,14 @@ using UnityEngine;
 public class RoomScale : MonoBehaviour
 {
     public event Action<string> OnPinReady;
+    /// (room, pins he's standing by) whenever either changes, and every minute regardless.
+    public event Action<string, string[]> OnWhere;
+    public Transform head;
+
+    const string RoomPrefix = "room:";
+    const float RoomReach = 9f, NearReach = 2.5f;
+    string _room = "", _near = "";
+    float _nextWhere, _whereSent;
 
     const string IndexKey = "jarvis_pins";
     readonly Dictionary<string, GameObject> _pins = new Dictionary<string, GameObject>();
@@ -32,6 +44,7 @@ public class RoomScale : MonoBehaviour
 
     void Update()
     {
+        Where();
         // OVRManager re-applies this every frame once passthrough is up; keep asking for it.
         var m = OVRManager.instance;
         if (m == null) return;
@@ -42,6 +55,53 @@ public class RoomScale : MonoBehaviour
             _boundaryReported = m.isBoundaryVisibilitySuppressed;
             Debug.Log($"[Jarvis] boundary {(m.isBoundaryVisibilitySuppressed ? "hidden: walk anywhere" : "still showing (waiting for passthrough / system)")}");
         }
+    }
+
+    // --- rooms ------------------------------------------------------------------------------------
+
+    /// Name the room he's standing in (a pin on the floor where he is).
+    public void SetRoomHere(string name)
+    {
+        name = (name ?? "").Trim().ToLowerInvariant();
+        if (name.Length == 0 || head == null) return;
+        var flat = Vector3.ProjectOnPlane(head.forward, Vector3.up);
+        Pin(RoomPrefix + name, new Pose(head.position, flat.sqrMagnitude > 0.01f ? Quaternion.LookRotation(flat, Vector3.up) : Quaternion.identity));
+        _room = "";                                   // report the change straight away
+        _nextWhere = 0f;
+    }
+
+    public string CurrentRoom => _room;
+
+    void Where()
+    {
+        if (head == null || Time.unscaledTime < _nextWhere) return;
+        _nextWhere = Time.unscaledTime + 1f;
+        string room = null;
+        var best = float.MaxValue;
+        var near = new List<string>();
+        foreach (var kv in _pins)
+        {
+            if (kv.Value == null) continue;
+            var d = Vector3.ProjectOnPlane(kv.Value.transform.position - head.position, Vector3.up).magnitude;
+            if (kv.Key.StartsWith(RoomPrefix))
+            {
+                if (d < RoomReach && d < best)
+                {
+                    best = d;
+                    room = kv.Key.Substring(RoomPrefix.Length);
+                }
+            }
+            else if (d < NearReach) near.Add(kv.Key);
+        }
+        room ??= "";
+        var nearKey = string.Join(",", near.OrderBy(n => n));
+        if (room == _room && nearKey == _near && Time.unscaledTime - _whereSent < 60f) return;
+        if (room != _room || nearKey != _near)
+            Debug.Log($"[Jarvis] where: {(room.Length > 0 ? room : "an unnamed room")}{(near.Count > 0 ? ", by the " + nearKey : "")}");
+        _room = room;
+        _near = nearKey;
+        _whereSent = Time.unscaledTime;
+        OnWhere?.Invoke(room, near.ToArray());
     }
 
     // --- pins -------------------------------------------------------------------------------------
@@ -76,6 +136,9 @@ public class RoomScale : MonoBehaviour
             if (!names.Contains(name)) PlayerPrefs.SetString(IndexKey, string.Join(",", names.Append(name)));
             PlayerPrefs.Save();
             Debug.Log($"[Jarvis] pinned {name} at {pose.position:F2} (anchor {anchor.Uuid})");
+            // He said his printers are in the living room: name it from them if no room is named yet.
+            if (name == "printers" && !_pins.Keys.Any(k => k.StartsWith(RoomPrefix)))
+                Pin(RoomPrefix + "living room", pose);
         }
         catch (Exception e)
         {

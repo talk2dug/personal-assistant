@@ -109,12 +109,22 @@ async def live(ws: WebSocket):
                "question is about something in front of him, a photo from the headset camera is "
                "attached")
 
+    # Where he is in the apartment (RoomScale.cs sends {"type": "where", "room", "near"} as it changes).
+    where = {"room": "", "near": []}
+
+    def place() -> str:
+        if not where["room"] and not where["near"]:
+            return ""
+        room = f"He's in the {where['room']}" if where["room"] else "He's in a room he hasn't named"
+        near = f", standing by his {', '.join(where['near'])}" if where["near"] else ""
+        return f". {room}{near} -- answer for where he is (his printers are in the living room)"
+
     def respond(text, on_text, cancel, image=None):
         return handle_message(
             cfg.db_path, state.llm, user_id, text, tz_name=cfg.timezone, voice_brief=True,
             on_text=on_text, cancel=cancel, image_bytes=image,
-            viewing_context=viewing + (" -- the attached photo is what he is looking at through it right now"
-                                       if image else ""),
+            viewing_context=viewing + place() + (" -- the attached photo is what he is looking at through it right now"
+                                                 if image else ""),
             **_owner_contexts(state))
 
     def record(user_text, reply):
@@ -162,7 +172,13 @@ async def live(ws: WebSocket):
                     msg = json.loads(message["text"])
                 except json.JSONDecodeError:
                     continue
-                if isinstance(msg, dict):
+                if isinstance(msg, dict) and msg.get("type") == "where":
+                    room = str(msg.get("room") or "")[:40]
+                    near = [str(n)[:40] for n in (msg.get("near") or [])][:8]
+                    if room != where["room"] or near != where["near"]:
+                        logger.info("live voice: he's in %s%s", room or "an unnamed room", f", by {near}" if near else "")
+                    where.update(room=room, near=near)
+                elif isinstance(msg, dict):
                     await session.control(msg)
     except WebSocketDisconnect:
         pass

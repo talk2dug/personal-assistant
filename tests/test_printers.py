@@ -447,3 +447,71 @@ def test_a_job_caught_mid_prep_by_a_restart_is_released(path, farm, monkeypatch)
     assert j["status"] == "failed" and "restart" in j["error"]
     p = printers.find(path, "kobra3-166")
     assert not p["job_id"] and not p["bed_clear"] and sent == ["M104 S0\nM140 S0"] and "interrupted" in said[0]
+
+
+# --- print settings (2026-10-26: bed adhesion, parts sliced the way he chooses) ----------------------
+
+def _stl(path, verts, faces):
+    import struct
+    with open(path, "wb") as fh:
+        fh.write(b" " * 80 + struct.pack("<I", len(faces)))
+        for f in faces:
+            fh.write(struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", *verts[i]) for i in f) + b"\0\0")
+
+
+def _box(path, sx, sy, sz):
+    v = [(x * sx, y * sy, z * sz) for x, y, z in
+         [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]]
+    f = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7),
+         (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+    _stl(path, v, f)
+
+
+def test_settings_validate_and_map_to_slicer_args():
+    from assistant.core import print_farm as pf
+    s = pf.validate_settings({"adhesion": "brim", "brim_mm": "8", "supports": "buildplate", "infill": "30%", "walls": 4})
+    assert s == {"adhesion": "brim", "brim_mm": 8.0, "supports": "plate", "infill": 30, "walls": 4}
+    args = pf.settings_args({**pf.BASE_SETTINGS, **s}, "brim", "petg", {"bed_offset": 0})
+    assert "--brim-width" in args and args[args.index("--brim-width") + 1] == "8"
+    assert "--support-material-buildplate-only" in args and "--fill-density" in args and "--perimeters" in args
+    assert "--first-layer-speed" in args                              # gentle by default
+    import pytest
+    with pytest.raises(ValueError):
+        pf.validate_settings({"adhesion": "glue"})
+
+
+def test_auto_adhesion_brims_a_tall_thin_part_not_a_flat_one(tmp_path):
+    from assistant.core import print_farm as pf
+    flat, tall = str(tmp_path / "flat.stl"), str(tmp_path / "tall.stl")
+    _box(flat, 60, 60, 4)
+    _box(tall, 10, 10, 50)
+    assert pf.adhesion_for({"adhesion": "auto"}, flat)[0] == "skirt"
+    assert pf.adhesion_for({"adhesion": "auto"}, tall)[0] == "brim"
+    assert pf.adhesion_for({"adhesion": "raft"}, flat) == ("raft", "as chosen")
+
+
+def test_auto_orient_lays_a_standing_plate_flat(tmp_path):
+    from assistant.core import print_farm as pf
+    src = str(tmp_path / "plate.stl")
+    _box(src, 60, 3, 40)                                              # a plate standing on its 60 x 3 edge
+    pf.OUT_DIR, old = str(tmp_path / "out"), pf.OUT_DIR
+    try:
+        out, info = pf.oriented_source(src)
+    finally:
+        pf.OUT_DIR = old
+    assert info["turned"] and info["height_mm"] == pytest.approx(3, abs=0.01) and info["contact_mm2"] > 2000
+
+
+def test_queued_job_settings_and_defaults(tmp_path):
+    from assistant.core import db as core_db, print_farm as pf
+    dbp = str(tmp_path / "j.db")
+    core_db.init_db(dbp)
+    src = str(tmp_path / "part.stl")
+    _box(src, 20, 20, 20)
+    job = pf.add_job(dbp, src, material="petg", settings={"adhesion": "brim"})
+    pf.set_print_defaults(dbp, "petg", {"supports": "off", "infill": 25})
+    eff = pf.effective_settings(dbp, pf.get_job(dbp, job["id"]), "petg")
+    assert eff["adhesion"] == "brim" and eff["infill"] == 25 and eff["supports"] == "off"
+    pf.set_job_settings(dbp, [job["id"]], {"adhesion": "raft"}, quality="fine")
+    j = pf.get_job(dbp, job["id"])
+    assert j["quality"] == "fine" and pf.effective_settings(dbp, j, "petg")["adhesion"] == "raft"

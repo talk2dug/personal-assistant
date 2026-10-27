@@ -63,6 +63,9 @@
   position: absolute; right: 10px; bottom: 10px; width: min(420px, 90%); max-height: 70%; overflow: auto;
   background: var(--bg-panel-solid); border: 1px solid var(--border); padding: 12px; display: grid; gap: 8px;
 }
+.std-popts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.std-popt { display: grid; gap: 3px; font: 11px/1.2 var(--font-mono); color: var(--text-dim); }
+.std-popts .std-mini { grid-column: 1 / -1; justify-self: start; }
 .std-plantext { white-space: pre-wrap; font: 12px/1.5 var(--font-mono); color: var(--text); margin: 0; }
 
 .std-convo { display: grid; gap: 4px; max-height: 150px; overflow-y: auto; }

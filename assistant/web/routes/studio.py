@@ -85,7 +85,8 @@ async def print_(request: Request):
     body = await _body(request)
     if body.get("confirm"):
         return await _guard(studio.print_confirm, cfg, body["confirm"])
-    return await _guard(studio.print_plan, cfg, body.get("material"), body.get("location") or "home")
+    return await _guard(studio.print_plan, cfg, body.get("material"), body.get("location") or "home",
+                        body.get("parts"), body.get("quality"), body.get("settings"))
 
 
 @router.get("/designs")

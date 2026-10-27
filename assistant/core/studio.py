@@ -1553,7 +1553,8 @@ def _printables(cfg) -> tuple[dict, list[tuple[dict, Manifold]]]:
     return {"row": row, "doc": doc}, out
 
 
-def print_plan(cfg, material: str | None = None, location: str = "home", parts: list[str] | None = None) -> dict:
+def print_plan(cfg, material: str | None = None, location: str = "home", parts: list[str] | None = None,
+               quality: str | None = None, settings: dict | None = None) -> dict:
     ctx, items = _printables(cfg)
     if parts:
         want = set(parts)
@@ -1564,6 +1565,12 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
     mat = print_farm.norm_material(material or ctx["doc"].get("material") or "PETG")
     if not mat:
         raise StudioError(f"unknown filament {material!r}")
+    try:
+        chosen = print_farm.validate_settings(settings)
+    except ValueError as e:
+        raise StudioError(str(e)) from None
+    if quality and quality not in print_farm.QUALITIES:
+        raise StudioError(f"quality is one of {', '.join(print_farm.QUALITIES)}")
     out_dir = studio_dir(cfg, ctx["row"]["id"]) / "print"
     out_dir.mkdir(exist_ok=True)
     lines, files, problems = [], [], []
@@ -1587,11 +1594,19 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
         raise StudioError("; ".join(problems) or "nothing printable")
     token = secrets.token_hex(4)
     _print_tokens[token] = {"files": files, "material": mat, "location": (location or "home").lower(),
-                            "design": ctx["row"]["id"], "name": ctx["row"]["name"], "at": time.time()}
-    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, at {location}: " + "; ".join(lines)
+                            "design": ctx["row"]["id"], "name": ctx["row"]["name"], "at": time.time(),
+                            "quality": quality or "standard", "settings": chosen}
+    eff = {**print_farm.BASE_SETTINGS, "orient": "auto", **print_farm.print_defaults(cfg.db_path).get("*", {}),
+           **print_farm.print_defaults(cfg.db_path).get(mat, {}), **chosen}
+    how = (f"{quality or 'standard'} quality, " + ("laid on their best faces" if eff["orient"] == "auto" else "as designed")
+           + f", adhesion {eff['adhesion']}" + (f" ({eff['brim_mm']:g} mm brim)" if eff["adhesion"] == "brim" else "")
+           + f", supports {eff['supports']}" + (f", {eff['infill']}% infill" if eff.get("infill") is not None else "")
+           + (f", {eff['walls']} walls" if eff.get("walls") else "") + (", gentle first layer" if eff["first_layer"] == "gentle" else ""))
+    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, at {location} -- {how}: " + "; ".join(lines)
             + (f". Problems: {'; '.join(problems)}" if problems else "")
             + ". Each prints on whichever printer is idle with that filament once you mark its bed clear.")
-    return {"plan": plan, "token": token, "parts": files, "problems": problems}
+    return {"plan": plan, "token": token, "parts": files, "problems": problems, "settings": eff,
+            "quality": quality or "standard"}
 
 
 def print_confirm(cfg, token: str) -> dict:
@@ -1601,8 +1616,11 @@ def print_confirm(cfg, token: str) -> dict:
     from . import print_farm
     queued = []
     for f in job["files"]:
+        # Studio parts come out posed as in the assembly (a leg standing on its toe): lay each on its
+        # best face before slicing, unless he chose otherwise.
         j = print_farm.add_job(cfg.db_path, f["path"], name=f"{job['name']}: {f['name']}", material=job["material"],
-                               location=job["location"])
+                               location=job["location"], quality=job.get("quality") or "standard",
+                               settings={"orient": "auto", **(job.get("settings") or {})})
         queued.append({"job": j["id"], "name": f["name"]})
     return {"ok": True, "queued": queued,
             "message": f"Queued {len(queued)} job{'s' if len(queued) != 1 else ''} ({job['material']}). "

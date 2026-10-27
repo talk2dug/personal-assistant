@@ -31,6 +31,18 @@ function unionBox(parts) {
   return [lo, hi]
 }
 
+/** One print setting in the print plan: a label over a dropdown. */
+function PrintOpt({ label, value, options, onChange }) {
+  return (
+    <label className="std-popt">
+      <span>{label}</span>
+      <select className="std-num" value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+      </select>
+    </label>
+  )
+}
+
 /** A number field that commits on Enter or blur, and shows the live value otherwise. */
 function NumField({ value, onCommit, step = 1, title }) {
   const [draft, setDraft] = useState(null)
@@ -519,9 +531,31 @@ export default function Studio() {
     sendToJarvis(text, { addToLog: true })
   }
 
-  const printPlan = async () => {
-    setPlan({ busy: true })
-    try { setPlan(await api.studioPrint({})) } catch (e) { setPlan({ error: e.body?.detail || e.message }) }
+  // How the parts print (print_farm settings): blank = his saved default for that filament.
+  const [popts, setPopts] = useState({ material: '', quality: 'standard', orient: 'auto', adhesion: '', supports: '', infill: '', walls: '', first_layer: '' })
+  const planBody = (o) => {
+    const settings = {}
+    for (const k of ['orient', 'adhesion', 'supports', 'first_layer']) if (o[k]) settings[k] = o[k]
+    if (o.infill !== '') settings.infill = Number(o.infill)
+    if (o.walls !== '') settings.walls = Number(o.walls)
+    if (o.adhesion === 'brim' && o.brim_mm) settings.brim_mm = Number(o.brim_mm)
+    return { material: o.material || undefined, quality: o.quality, settings }
+  }
+  const printPlan = async (o = popts) => {
+    setPlan((p) => ({ ...(p || {}), busy: true, error: null }))
+    try { setPlan(await api.studioPrint(planBody(o))) } catch (e) { setPlan({ error: e.body?.detail || e.message }) }
+  }
+  const setOpt = (k, v) => {
+    const next = { ...popts, [k]: v }
+    setPopts(next)
+    printPlan(next)
+  }
+  const saveDefaults = async () => {
+    const { settings } = planBody(popts)
+    try {
+      await api.printDefaultsSet(popts.material || 'petg', settings)
+      say(`Saved as your default for ${popts.material || 'PETG'}`)
+    } catch (e) { say(e.body?.detail || e.message) }
   }
   const printConfirm = async () => {
     const token = plan.token
@@ -555,7 +589,7 @@ export default function Studio() {
             title="STL, 3MF, STEP or a zip of them">{importing ? 'Importing…' : 'Import file…'}</button>
           <input ref={fileRef} type="file" multiple accept=".stl,.3mf,.step,.stp,.zip" hidden
             onChange={(e) => importFiles(e.target.files)} />
-          <button type="button" className="std-btn primary" onClick={printPlan}>Print…</button>
+          <button type="button" className="std-btn primary" onClick={() => printPlan()}>Print…</button>
         </div>
         {designer?.job?.status === 'running' && (
           <div className="std-designer">
@@ -603,6 +637,31 @@ export default function Studio() {
               <div className="std-proj-title small">Print plan</div>
               {plan.busy && <div className="std-sub">Working…</div>}
               {plan.error && <div className="std-err">{plan.error}</div>}
+              {!plan.done && (
+                <div className="std-popts">
+                  <PrintOpt label="Filament" value={popts.material} onChange={(v) => setOpt('material', v)}
+                    options={[['', 'Design’s (PETG)'], ['petg', 'PETG'], ['rapid_petg', 'Rapid PETG'], ['pla', 'PLA'], ['pla_plus', 'PLA+'], ['rapid_pla', 'Rapid PLA'], ['pla_silk', 'Silk PLA'], ['abs', 'ABS'], ['tpu', 'TPU']]} />
+                  <PrintOpt label="Quality" value={popts.quality} onChange={(v) => setOpt('quality', v)}
+                    options={[['draft', 'Draft'], ['standard', 'Standard'], ['fine', 'Fine']]} />
+                  <PrintOpt label="Which way up" value={popts.orient} onChange={(v) => setOpt('orient', v)}
+                    options={[['auto', 'Best flat face'], ['as_is', 'As designed']]} />
+                  <PrintOpt label="Bed adhesion" value={popts.adhesion} onChange={(v) => setOpt('adhesion', v)}
+                    options={[['', 'My default'], ['auto', 'Auto (brim when needed)'], ['brim', 'Brim'], ['raft', 'Raft'], ['skirt', 'Skirt'], ['none', 'None']]} />
+                  {popts.adhesion === 'brim' && (
+                    <PrintOpt label="Brim width" value={popts.brim_mm || '5'} onChange={(v) => setOpt('brim_mm', v)}
+                      options={[['3', '3 mm'], ['5', '5 mm'], ['8', '8 mm'], ['12', '12 mm']]} />
+                  )}
+                  <PrintOpt label="Supports" value={popts.supports} onChange={(v) => setOpt('supports', v)}
+                    options={[['', 'My default'], ['auto', 'Auto'], ['off', 'Off'], ['plate', 'From the bed only'], ['everywhere', 'Everywhere']]} />
+                  <PrintOpt label="Infill" value={popts.infill} onChange={(v) => setOpt('infill', v)}
+                    options={[['', 'Profile’s'], ['10', '10 %'], ['15', '15 %'], ['20', '20 %'], ['30', '30 %'], ['40', '40 %'], ['60', '60 %'], ['100', 'Solid']]} />
+                  <PrintOpt label="Walls" value={popts.walls} onChange={(v) => setOpt('walls', v)}
+                    options={[['', 'Profile’s'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']]} />
+                  <PrintOpt label="First layer" value={popts.first_layer} onChange={(v) => setOpt('first_layer', v)}
+                    options={[['', 'My default'], ['gentle', 'Gentle (slow, warmer bed)'], ['normal', 'Normal']]} />
+                  <button type="button" className="std-mini" onClick={saveDefaults}>Save as my default for this filament</button>
+                </div>
+              )}
               {plan.plan && <pre className="std-plantext">{plan.plan}</pre>}
               {plan.done && <div className="std-goal">{plan.done}</div>}
               <div className="std-row">

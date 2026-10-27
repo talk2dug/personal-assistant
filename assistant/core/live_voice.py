@@ -283,6 +283,11 @@ _COMMANDS = [
      "Gimbal holding, sir."),
     ("gimbal_center", r"(?:re-? ?)?cent(?:er|re) (?:the )?(?:gimbal|camera|view)|recent(?:er|re)",
      "Centred, sir."),
+    # Naming the room he's standing in (RoomScale.cs): the headset pins it and tells Jarvis where he is.
+    ("room_here", r"(?:this is|we'?re in|i'?m in|call this|this room is|name this) (?:the |my |our )?"
+                  r"((?:living|dining|laundry|art|guest|bath|family|game|spare|front|back|craft|print|music|sewing|work|bed)? ?"
+                  r"(?:room|office|kitchen|bedroom|garage|hallway|hall|bathroom|den|study|workshop|shop|studio|basement|attic|porch))",
+     "Got it, sir. This is the {arg}."),
     # His white desk mats as build / touch surfaces (MatManager.cs).
     ("mat_setup", r"(?:set ?up|set|teach|add|calibrate|register|map) (?:a |the |my |this |another |new )?(?:(?!mouse\b)([a-z]+) )?(?:mat|matt|matte|map|mouse ?pad|pad)"
                   r"(?: please)?",

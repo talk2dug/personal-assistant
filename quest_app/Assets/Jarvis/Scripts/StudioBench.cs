@@ -898,23 +898,63 @@ public class StudioBench : MonoBehaviour
 
     // --- printing ---------------------------------------------------------------------------------------
 
+    // How the parts print (print_farm settings, 2026-10-26 -- "allow me to choose how I want the parts
+    // printed ... we currently have bed adhesive issues"). Tap a choice to step through its options; the
+    // plan is asked for again with it. Blank = his saved default for the filament.
+    static readonly (string key, string label, string[] values, string[] shown)[] PrintChoices =
+    {
+        ("quality", "Quality", new[] { "standard", "fine", "draft" }, new[] { "Standard", "Fine", "Draft" }),
+        ("orient", "Which way up", new[] { "auto", "as_is" }, new[] { "Best face", "As designed" }),
+        ("adhesion", "Bed adhesion", new[] { "", "auto", "brim", "raft", "skirt" }, new[] { "My default", "Auto", "Brim", "Raft", "Skirt" }),
+        ("supports", "Supports", new[] { "", "auto", "off", "plate", "everywhere" }, new[] { "My default", "Auto", "Off", "From bed", "Everywhere" }),
+    };
+    readonly Dictionary<string, int> _printChoice = new Dictionary<string, int>();
+
+    JObject PrintBody()
+    {
+        var settings = new JObject();
+        var body = new JObject { ["settings"] = settings };
+        foreach (var (key, _, values, _) in PrintChoices)
+        {
+            var v = values[_printChoice.TryGetValue(key, out var i) ? i : 0];
+            if (v == "") continue;
+            if (key == "quality") body["quality"] = v;
+            else settings[key] = v;
+        }
+        return body;
+    }
+
     IEnumerator PrintPlan()
     {
         ClosePrintPanel();
         ShowInfo("Planning the print…");
         JObject plan = null;
-        yield return Call("POST", "/api/headset/studio/print", new JObject(), j => plan = j, "Print");
+        yield return Call("POST", "/api/headset/studio/print", PrintBody(), j => plan = j, "Print");
         if (plan == null || _root == null) yield break;
         var token = (string)plan["token"];
         _info = "";
-        _printPanel = Ui.Node(_root, "print", new Vector3(0f, 0.2f, _benchSize.y * 0.5f), Quaternion.Euler(15f, 0f, 0f));
-        Ui.Quad(_printPanel, "bg", Vector3.zero, new Vector2(0.4f, 0.26f), Ui.Bg, order: 0);
-        Ui.Label(_printPanel, "Print plan", new Vector3(-0.19f, 0.12f, 0f), 0.016f, Ui.Accent);
-        Ui.Label(_printPanel, Ui.Wrap((string)plan["plan"] ?? "", 52, 10), new Vector3(-0.19f, 0.095f, 0f), 0.0105f, Ui.Text);
+        _printPanel = Ui.Node(_root, "print", new Vector3(0f, 0.22f, _benchSize.y * 0.5f), Quaternion.Euler(15f, 0f, 0f));
+        Ui.Quad(_printPanel, "bg", Vector3.zero, new Vector2(0.42f, 0.34f), Ui.Bg, order: 0);
+        Ui.Label(_printPanel, "Print plan", new Vector3(-0.2f, 0.16f, 0f), 0.016f, Ui.Accent);
+        Ui.Label(_printPanel, Ui.Wrap((string)plan["plan"] ?? "", 54, 9), new Vector3(-0.2f, 0.135f, 0f), 0.0102f, Ui.Text);
+        for (var c = 0; c < PrintChoices.Length; c++)
+        {
+            var (key, label, values, shown) = PrintChoices[c];
+            var at = _printChoice.TryGetValue(key, out var i) ? i : 0;
+            var x = -0.155f + (c % 2) * 0.21f;
+            var y = -0.045f - (c / 2) * 0.045f;
+            var k = key;
+            var n = values.Length;
+            Ui.Button(_printPanel, $"{label}: {shown[at]}", new Vector3(x + 0.05f, y, -0.002f), new Vector2(0.2f, 0.038f), () =>
+            {
+                _printChoice[k] = ((_printChoice.TryGetValue(k, out var j) ? j : 0) + 1) % n;
+                StartCoroutine(PrintPlan());
+            }, Ui.BgLight, 0.0105f);
+        }
         if (!string.IsNullOrEmpty(token))
-            Ui.Button(_printPanel, "Confirm", new Vector3(-0.07f, -0.1f, -0.002f), new Vector2(0.12f, 0.04f),
+            Ui.Button(_printPanel, "Confirm", new Vector3(-0.07f, -0.145f, -0.002f), new Vector2(0.12f, 0.036f),
                       () => StartCoroutine(ConfirmPrint(token)), Ui.AccentDim, 0.014f);
-        Ui.Button(_printPanel, "Cancel", new Vector3(0.07f, -0.1f, -0.002f), new Vector2(0.12f, 0.04f), ClosePrintPanel, Ui.BgLight, 0.014f);
+        Ui.Button(_printPanel, "Cancel", new Vector3(0.07f, -0.145f, -0.002f), new Vector2(0.12f, 0.036f), ClosePrintPanel, Ui.BgLight, 0.014f);
         UpdateStatus();
     }
 

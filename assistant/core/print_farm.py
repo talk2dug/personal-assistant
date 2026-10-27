@@ -42,6 +42,8 @@ import threading
 from contextlib import closing
 from datetime import datetime, timezone
 
+import numpy as np
+
 from . import db as core_db, printers
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,10 @@ def _now() -> str:
 def _conn(db_path: str) -> sqlite3.Connection:
     conn = printers._conn(db_path)                 # printers table + its farm columns
     conn.executescript(TABLES)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(print_jobs)")}
+    if "settings" not in cols:                     # 2026-10-26: per-job print settings (JSON)
+        conn.execute("ALTER TABLE print_jobs ADD COLUMN settings TEXT")
+        conn.commit()
     return conn
 
 
@@ -130,7 +136,8 @@ def tuning(db_path: str, printer: str, material: str) -> dict:
     return dict(row) if row else {"nozzle_offset": 0, "bed_offset": 0, "flow": 1.0, "prints": 0}
 
 
-def slice_args(src: str, printer_profile: str, material: str, quality: str, copies: int, tune: dict) -> list[str]:
+def slice_args(src: str, printer_profile: str, material: str, quality: str, copies: int, tune: dict,
+               extra: list[str] | None = None) -> list[str]:
     fil = filament_profile(material)
     args = ["--export-gcode", "--ensure-on-bed",
             "--load", os.path.join(PROFILES, "printers", f"printer_{printer_profile}.ini"),
@@ -154,7 +161,7 @@ def slice_args(src: str, printer_profile: str, material: str, quality: str, copi
                  "--first-layer-bed-temperature", str(int(fil["first_layer_bed_temperature"]) + off)]
     if tune.get("flow") and abs(float(tune["flow"]) - 1.0) > 0.001:
         args += ["--extrusion-multiplier", f"{float(tune['flow']):.3f}"]
-    return args
+    return args + list(extra or [])
 
 
 def _estimates(gcode_path: str) -> tuple[int | None, float | None]:
@@ -181,7 +188,23 @@ def slice_job(db_path: str, job: dict, printer: dict, material: str) -> dict:
         return {"gcode": src, "est_min": est, "filament_g": grams}
     prof = profile_for(printer.get("model"))
     tune = tuning(db_path, printer["name"], material)
-    args = slice_args(src, prof, material, job["quality"], int(job["copies"] or 1), tune)
+    settings = effective_settings(db_path, job, material)
+    turned, info = "", None
+    if settings.get("orient") == "auto" and src.lower().endswith((".stl", ".3mf")):
+        src, info = oriented_source(src)
+        turned = (f"laid on its best face ({info['contact_mm2']:.0f} mm2 on the bed); " if info.get("turned")
+                  else "already on its best face; ")
+    adhesion, why = adhesion_for(settings, src)
+    why = turned + why
+    if settings.get("supports") == "auto":
+        st = info or (model_stats(src) if src.lower().endswith((".stl", ".3mf")) else None)
+        sup = "plate" if st and st["overhang_mm2"] > SUPPORT_AUTO_MM2 else "off"
+        settings = {**settings, "supports": sup}
+        if st:
+            why += f"; supports {sup} ({st['overhang_mm2']:.0f} mm2 overhang)"
+    args = slice_args(src, prof, material, job["quality"], int(job["copies"] or 1), tune,
+                      settings_args(settings, adhesion, material, tune))
+    logger.info("print_farm: job %s slices with %s (%s), supports %s", job.get("id"), adhesion, why, settings.get("supports"))
     st = os.stat(src)
     key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args]).encode()).hexdigest()[:12]
     base = re.sub(r"[^A-Za-z0-9]+", "_", job["name"]).strip("_")[:40] or "job"
@@ -194,7 +217,139 @@ def slice_job(db_path: str, job: dict, printer: dict, material: str) -> dict:
         if proc.returncode != 0 or not os.path.exists(out):
             raise RuntimeError(f"PrusaSlicer failed: {(proc.stderr or proc.stdout)[-400:]}")
     est, grams = _estimates(out)
-    return {"gcode": out, "est_min": est, "filament_g": grams}
+    return {"gcode": out, "est_min": est, "filament_g": grams, "adhesion": adhesion, "why": why}
+
+
+# --- which way up -------------------------------------------------------------------------
+#
+# Measured 2026-10-26 on the queued HexaPod: the studio exported every part as it sits in the robot, so
+# each leg stood on its foot tip -- 6 mm2 on the bed -- and each hip bracket on 230 mm2. No brim saves
+# that. "auto" tries the part on each of its big flat faces (and the six axis directions) and keeps the
+# pose with the most on the bed and the least overhang that would need support.
+
+def _mesh(src: str):
+    from . import studio_imports
+    with open(src, "rb") as fh:
+        data = fh.read()
+    if src.lower().endswith(".stl"):
+        return studio_imports.parse_stl(data)
+    objs = studio_imports.parse_3mf(data)
+    v = np.vstack([o[1] for o in objs])
+    base, ts = 0, []
+    for o in objs:
+        ts.append(o[2] + base)
+        base += len(o[1])
+    return v, np.vstack(ts)
+
+
+def _down_rotation(n: np.ndarray) -> np.ndarray:
+    """The rotation that turns unit vector n to point straight down (-z)."""
+    target = np.array([0.0, 0.0, -1.0])
+    c = float(np.dot(n, target))
+    if c > 0.999999:
+        return np.eye(3)
+    if c < -0.999999:
+        return np.diag([1.0, -1.0, -1.0])                    # half turn about x
+    ax = np.cross(n, target)
+    s = np.linalg.norm(ax)
+    ax /= s
+    k = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
+    return np.eye(3) + s * k + (1 - c) * (k @ k)
+
+
+def _faces(v: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(unit normals, areas) of the triangles."""
+    tri = v[t]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area = np.linalg.norm(n, axis=1) / 2
+    nu = np.zeros_like(n)
+    keep = area > 1e-9
+    nu[keep] = n[keep] / (2 * area[keep])[:, None]
+    return nu, area
+
+
+def pose_stats(v: np.ndarray, t: np.ndarray, nu: np.ndarray, area: np.ndarray, r: np.ndarray) -> dict:
+    """Turned by r: how much lies flat on the bed, how much overhangs beyond 45 deg above it, how tall."""
+    z = (v @ r.T)[:, 2]
+    rn = nu @ r.T
+    zmin, zmax = z.min(), z.max()
+    tz = z[t]
+    on_bed = (rn[:, 2] < -0.98) & (tz.max(axis=1) < zmin + 0.15)
+    return {"contact_mm2": round(float(area[on_bed].sum()), 1),
+            "overhang_mm2": round(float(area[(rn[:, 2] < -0.7) & ~on_bed & (tz.min(axis=1) > zmin + 0.3)].sum()), 1),
+            "height_mm": round(float(zmax - zmin), 1)}
+
+
+def best_orientation(v: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, dict]:
+    nu, area = _faces(v, t)
+    keep = area > 1e-9
+    # Candidate "down" directions: as designed first, then the biggest flat faces (normals binned) and
+    # the six axes.
+    bins: dict[tuple, float] = {}
+    for key, a in zip(map(tuple, np.round(nu[keep] / 0.05).astype(int)), area[keep]):
+        bins[key] = bins.get(key, 0.0) + float(a)
+    cands = [np.array([0.0, 0.0, -1.0])]
+    cands += [np.array(k, dtype=float) for k, _ in sorted(bins.items(), key=lambda kv: -kv[1])[:10]]
+    cands += [np.array(d, dtype=float) for d in ((0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
+    best = designed = None
+    for i, c in enumerate(cands):
+        if np.linalg.norm(c) < 1e-6:
+            continue
+        r = _down_rotation(c / np.linalg.norm(c))
+        st = pose_stats(v, t, nu, area, r)
+        # Overhang costs as much as contact earns, and height costs too (a tall part wobbles and takes
+        # longer); the designed pose gets a 25 % head start -- the designer usually meant it.
+        score = st["contact_mm2"] - st["overhang_mm2"] - 2.0 * st["height_mm"]
+        if i == 0:
+            score = score + abs(score) * 0.25 if score > 0 else score * 0.75
+            designed = st
+        elif designed["contact_mm2"] >= 300 and st["height_mm"] > 2 * designed["height_mm"]:
+            # Don't stand a part on end that already sits on the bed properly (the HexaPod's domed shell
+            # went 28 -> 117 mm tall to dodge its inside ceiling, which supports handle better).
+            continue
+        if best is None or score > best[0]:
+            best = (score, r, {**st, "turned": i != 0})
+    return best[1], best[2]
+
+
+def model_stats(src: str) -> dict | None:
+    """pose_stats for the model as it lies in its file."""
+    try:
+        v, t = _mesh(src)
+    except Exception:                                                # noqa: BLE001 -- a guess, not a gate
+        return None
+    nu, area = _faces(v, t)
+    return pose_stats(v, t, nu, area, np.eye(3))
+
+
+def _write_stl(path: str, v: np.ndarray, t: np.ndarray) -> None:
+    tri = v[t].astype(np.float32)
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    rec = np.zeros(len(t), dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
+    rec["n"], rec["v"] = n, tri
+    with open(path, "wb") as fh:
+        fh.write(b"Jarvis print farm: auto-oriented".ljust(80, b" "))
+        fh.write(np.uint32(len(t)).tobytes())
+        fh.write(rec.tobytes())
+
+
+def oriented_source(src: str) -> tuple[str, dict]:
+    """A copy of the model turned to print on its best face (cached by the source's size and time)."""
+    st = os.stat(src)
+    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, "orient-v3"]).encode()).hexdigest()[:12]
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, f"oriented_{key}.stl")
+    meta = out + ".json"
+    if os.path.exists(out) and os.path.exists(meta):
+        with open(meta, encoding="utf-8") as fh:
+            return out, json.load(fh)
+    v, t = _mesh(src)
+    r, info = best_orientation(v, t)
+    _write_stl(out, v @ r.T, t)
+    with open(meta, "w", encoding="utf-8") as fh:
+        json.dump(info, fh)
+    return out, info
 
 
 # --- the queue ----------------------------------------------------------------------------
@@ -225,7 +380,8 @@ def resolve_model(db_path: str, ref: str) -> dict | None:
 
 
 def add_job(db_path: str, source: str, name: str | None = None, material: str | None = None,
-            quality: str = "standard", copies: int = 1, location: str = "any", priority: int = 0) -> dict:
+            quality: str = "standard", copies: int = 1, location: str = "any", priority: int = 0,
+            settings: dict | None = None) -> dict:
     if not os.path.exists(source):
         raise ValueError(f"no file at {source}")
     if os.path.splitext(source)[1].lower() not in (".stl", ".3mf", ".obj", ".gcode"):
@@ -235,11 +391,13 @@ def add_job(db_path: str, source: str, name: str | None = None, material: str | 
         raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
     quality = quality if quality in QUALITIES else "standard"
     location = (location or "any").lower()
+    own = validate_settings(settings)
     with closing(_conn(db_path)) as conn:
-        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at)
-                              VALUES (?,?,?,?,?,?,?,?)""",
+        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at, settings)
+                              VALUES (?,?,?,?,?,?,?,?,?)""",
                            (name or os.path.splitext(os.path.basename(source))[0], source, mat, quality,
-                            max(1, int(copies or 1)), location, int(priority or 0), _now()))
+                            max(1, int(copies or 1)), location, int(priority or 0), _now(),
+                            json.dumps(own) if own else None))
         conn.commit()
         return get_job(db_path, cur.lastrowid)
 
@@ -292,6 +450,188 @@ def set_material(db_path: str, name: str, material: str) -> str:
         conn.execute("UPDATE printers SET material = ? WHERE name = ?", (mat, name))
         conn.commit()
     return mat
+
+
+# --- how a part is printed ----------------------------------------------------------------
+#
+# Jack, 2026-10-26: "allow me to choose how I want the parts printed so they can be sliced correctly.
+# We currently have bed adhesive issues." The imported print-station profiles all had brim_width = 0
+# and nothing to change per part, and the first HexaPod bracket came off the bed. Each job now carries
+# its own settings on top of the profiles; his per-filament defaults fill in what a job doesn't say;
+# and adhesion "auto" measures the part: a small contact patch, or a tall part on a small one, gets a
+# brim. Settings change the slicer arguments, so they change the cached gcode's key too.
+
+ADHESION = ("auto", "none", "skirt", "brim", "raft")
+SUPPORTS = ("auto", "off", "plate", "everywhere")
+SUPPORT_AUTO_MM2 = 1500                           # "auto" supports: overhang beyond 45 deg over this much
+SETTING_KEYS = ("adhesion", "brim_mm", "supports", "infill", "walls", "first_layer", "orient")
+ORIENTS = ("auto", "as_is")
+BASE_SETTINGS = {"adhesion": "auto", "brim_mm": 5, "supports": "auto", "infill": None, "walls": None,
+                 "first_layer": "gentle", "orient": "as_is"}
+DEFAULTS_KEY = "printers.print_defaults"          # settings table: {material: {setting: value}}
+BRIM_CONTACT_MM2 = 900                            # less touching the bed than a 30 x 30 mm square
+BRIM_TALL_RATIO = 2.0                             # taller than 2x the side of its contact patch
+
+
+def validate_settings(s: dict | None) -> dict:
+    """Only known settings, with sane values; raises ValueError with what's wrong."""
+    out = {}
+    for k, v in (s or {}).items():
+        if v is None or v == "":
+            continue
+        if k == "adhesion":
+            v = str(v).lower()
+            if v not in ADHESION:
+                raise ValueError(f"adhesion is one of {', '.join(ADHESION)}")
+        elif k == "supports":
+            v = {"none": "off", "no": "off", "buildplate": "plate", "build_plate": "plate", "all": "everywhere",
+                 "on": "everywhere"}.get(str(v).lower(), str(v).lower())
+            if v not in SUPPORTS:
+                raise ValueError(f"supports is one of {', '.join(SUPPORTS)}")
+        elif k == "brim_mm":
+            v = float(v)
+            if not 1 <= v <= 20:
+                raise ValueError("a brim is 1-20 mm wide")
+        elif k == "infill":
+            v = int(str(v).rstrip("%"))
+            if not 0 <= v <= 100:
+                raise ValueError("infill is 0-100 %")
+        elif k == "walls":
+            v = int(v)
+            if not 1 <= v <= 10:
+                raise ValueError("walls is 1-10")
+        elif k == "first_layer":
+            v = str(v).lower()
+            if v not in ("gentle", "normal"):
+                raise ValueError("first_layer is gentle or normal")
+        elif k == "orient":
+            v = {"as_designed": "as_is", "asis": "as_is", "flat": "auto", "best": "auto"}.get(str(v).lower(), str(v).lower())
+            if v not in ORIENTS:
+                raise ValueError("orient is auto (lay it on its best face) or as_is")
+        else:
+            raise ValueError(f"unknown print setting {k!r} -- {', '.join(SETTING_KEYS)}")
+        out[k] = v
+    return out
+
+
+def print_defaults(db_path: str) -> dict:
+    """His defaults per filament: {material: {setting: value}} ('*' for every filament)."""
+    try:
+        return json.loads(core_db.get_setting(db_path, DEFAULTS_KEY) or "{}")
+    except (ValueError, TypeError, sqlite3.OperationalError):     # no settings table yet: no defaults
+        return {}
+
+
+def set_print_defaults(db_path: str, material: str | None, settings: dict) -> dict:
+    mat = "*" if not material or material == "*" else norm_material(material)
+    if not mat:
+        raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
+    allp = print_defaults(db_path)
+    allp[mat] = {**allp.get(mat, {}), **validate_settings(settings)}
+    core_db.set_setting(db_path, DEFAULTS_KEY, json.dumps(allp))
+    return allp
+
+
+def effective_settings(db_path: str, job: dict, material: str | None) -> dict:
+    """What this job prints with: the base, then his defaults (all filaments, then this one), then the job."""
+    d = print_defaults(db_path)
+    try:
+        own = json.loads(job.get("settings") or "{}")
+    except (ValueError, TypeError):
+        own = {}
+    return {**BASE_SETTINGS, **d.get("*", {}), **d.get(norm_material(material) or "", {}), **own}
+
+
+def footprint(src: str) -> dict | None:
+    """How much of the part touches the bed and how tall it stands, from the model file (as it lies)."""
+    if not src.lower().endswith((".stl", ".3mf")):
+        return None
+    try:
+        v, t = _mesh(src)
+    except Exception:                                                # noqa: BLE001 -- a guess, not a gate
+        return None
+    tri = v[t]
+    zmin, zmax = float(v[:, 2].min()), float(v[:, 2].max())
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    area2 = np.linalg.norm(n, axis=1)
+    down = (n[:, 2] < -0.9 * np.maximum(area2, 1e-12)) & (tri[:, :, 2].max(axis=1) < zmin + 0.3)
+    contact = float(area2[down].sum() / 2)
+    xy = v[:, :2]
+    box = float(np.prod(xy.max(axis=0) - xy.min(axis=0)))
+    return {"contact_mm2": round(contact, 1), "height_mm": round(zmax - zmin, 1), "box_mm2": round(box, 1)}
+
+
+def adhesion_for(settings: dict, src: str) -> tuple[str, str]:
+    """(adhesion actually used, why) -- 'auto' decided from the part's footprint."""
+    if settings.get("adhesion") != "auto":
+        return settings.get("adhesion") or "skirt", "as chosen"
+    fp = footprint(src)
+    if fp is None:
+        return "brim", "couldn't measure the part, so a brim to be safe"
+    side = max(fp["contact_mm2"], 1.0) ** 0.5
+    if fp["contact_mm2"] < BRIM_CONTACT_MM2:
+        return "brim", f"only {fp['contact_mm2']:.0f} mm2 touches the bed"
+    if fp["height_mm"] > BRIM_TALL_RATIO * side:
+        return "brim", f"{fp['height_mm']:.0f} mm tall on a {side:.0f} mm footprint"
+    return "skirt", f"{fp['contact_mm2']:.0f} mm2 flat on the bed"
+
+
+def settings_args(settings: dict, adhesion: str, material: str, tune: dict) -> list[str]:
+    """PrusaSlicer arguments for these settings (added after the profiles, so they win)."""
+    a: list[str] = []
+    if adhesion == "none":
+        a += ["--skirts", "0", "--brim-width", "0"]
+    elif adhesion == "skirt":
+        a += ["--skirts", "1", "--brim-width", "0"]
+    elif adhesion == "brim":
+        a += ["--skirts", "0", "--brim-type", "outer_only", "--brim-width", f"{float(settings.get('brim_mm') or 5):g}"]
+    elif adhesion == "raft":
+        a += ["--raft-layers", "2", "--brim-width", "0"]
+    sup = settings.get("supports") or "off"
+    if sup not in ("off", "auto"):
+        a += ["--support-material", "--support-material-auto"]
+        if sup == "plate":
+            a += ["--support-material-buildplate-only"]
+    if settings.get("infill") is not None:
+        a += ["--fill-density", f"{int(settings['infill'])}%"]
+    if settings.get("walls"):
+        a += ["--perimeters", str(int(settings["walls"]))]
+    if settings.get("first_layer") == "gentle":
+        # Slow first layer, bed 5 C warmer for it: what holds PETG/PLA down on the Kobra's PEI sheet.
+        fil = filament_profile(material)
+        bed = int(fil["first_layer_bed_temperature"]) + int(tune.get("bed_offset") or 0) + 5
+        a += ["--first-layer-speed", "15", "--first-layer-bed-temperature", str(min(bed, 110))]
+    return a
+
+
+def set_job_settings(db_path: str, job_ids: list[int], settings: dict, material: str | None = None,
+                     quality: str | None = None) -> list[dict]:
+    """Change how queued jobs will print (they're sliced when they start, so this takes effect)."""
+    changes = validate_settings(settings)
+    mat = norm_material(material) if material else None
+    if material and not mat:
+        raise ValueError(f"unknown filament {material!r} -- one of {', '.join(MATERIALS)}")
+    if quality and quality not in QUALITIES:
+        raise ValueError(f"quality is one of {', '.join(QUALITIES)}")
+    out = []
+    for jid in job_ids:
+        job = get_job(db_path, int(jid))
+        if job is None:
+            raise ValueError(f"no job {jid}")
+        if job["status"] != "queued":
+            raise ValueError(f"job {jid} is already {job['status']} -- only queued jobs can change")
+        try:
+            own = json.loads(job.get("settings") or "{}")
+        except (ValueError, TypeError):
+            own = {}
+        fields = {"settings": json.dumps({**own, **changes})}
+        if mat:
+            fields["material"] = mat
+        if quality:
+            fields["quality"] = quality
+        _update_job(db_path, int(jid), **fields)
+        out.append(get_job(db_path, int(jid)))
+    return out
 
 
 # --- dispatch -----------------------------------------------------------------------------
@@ -412,7 +752,8 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         material = printer["material"]
         sliced = slice_job(db_path, job, printer, material)
         _update_job(db_path, job_id, gcode=sliced["gcode"], est_min=sliced["est_min"],
-                    filament_g=sliced["filament_g"], step="uploading")
+                    filament_g=sliced["filament_g"], step="uploading",
+                    note=f"{sliced.get('adhesion', 'skirt')}: {sliced.get('why', '')}"[:200])
         step = "uploading"
         remote = printers.upload(printer, sliced["gcode"])
         _update_job(db_path, job_id, printer_file=remote, step="levelling")

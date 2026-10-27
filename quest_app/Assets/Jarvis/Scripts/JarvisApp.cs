@@ -61,6 +61,7 @@ sticky note, a light, or Canvas for my latest work.
     BrowserScreen _browser;
     DayWall _day;
     FarmView _farm;
+    RoomScale _room;
     DocViewer _docs;
     ModelView _models;
     MjpegView _camView;
@@ -251,6 +252,10 @@ sticky note, a light, or Canvas for my latest work.
         // The print farm as little printers in the room (FarmView.cs): "show the printers", or wrist Printers.
         // The apartment as one space: no boundary, and features pinned where they live (RoomScale.cs).
         var room = gameObject.AddComponent<RoomScale>();
+        room.head = orb.head;
+        _room = room;
+        // Where he is goes to Jarvis, so "how's the print going?" by the printers is about those printers.
+        room.OnWhere += (where, near) => _link.Send(new { type = "where", room = where, near });
         _farm = gameObject.AddComponent<FarmView>();
         _farm.head = orb.head;
         _farm.room = room;
@@ -533,6 +538,11 @@ sticky note, a light, or Canvas for my latest work.
                 else AppFocus.MediaKey(true);
                 break;
             default:
+                if (name.StartsWith("room_here:"))
+                {
+                    _room.SetRoomHere(name.Substring(10));
+                    break;
+                }
                 if (name.StartsWith("mat_setup:"))
                 {
                     _mats.BeginSetup(name.Substring(10));

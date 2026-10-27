@@ -65,6 +65,48 @@ def add_to_queue(body: NewJob, request: Request):
         raise HTTPException(400, str(exc))
 
 
+class JobSettings(BaseModel):
+    job_ids: list[int] = []
+    all_queued: bool = False
+    settings: dict = {}
+    material: str | None = None
+    quality: str | None = None
+
+
+@router.post("/queue/settings")
+def queue_settings(body: JobSettings, request: Request):
+    """Change how queued jobs will print (print_farm.set_job_settings)."""
+    require_owner(request)
+    db_path = request.app.state.cfg.db_path
+    ids = body.job_ids or ([j["id"] for j in print_farm.jobs(db_path) if j["status"] == "queued"] if body.all_queued else [])
+    try:
+        return {"jobs": print_farm.set_job_settings(db_path, ids, body.settings, body.material, body.quality)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/defaults")
+def defaults(request: Request):
+    require_owner(request)
+    return {"defaults": print_farm.print_defaults(request.app.state.cfg.db_path), "base": print_farm.BASE_SETTINGS,
+            "choices": {"adhesion": print_farm.ADHESION, "supports": print_farm.SUPPORTS, "orient": print_farm.ORIENTS,
+                        "quality": print_farm.QUALITIES, "materials": print_farm.MATERIALS}}
+
+
+class NewDefaults(BaseModel):
+    material: str = "*"
+    settings: dict = {}
+
+
+@router.post("/defaults")
+def set_defaults(body: NewDefaults, request: Request):
+    require_owner(request)
+    try:
+        return {"defaults": print_farm.set_print_defaults(request.app.state.cfg.db_path, body.material, body.settings)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @router.delete("/queue/{job_id}")
 def drop_job(job_id: int, request: Request):
     require_owner(request)

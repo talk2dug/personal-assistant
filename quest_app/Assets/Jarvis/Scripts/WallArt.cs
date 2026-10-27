@@ -1,11 +1,13 @@
 // Wall art: metal prints designed for a real wall (Jack, 2026-10-26). Data and design live in Jarvis
 // (core/wall_art.py); this hangs them on his wall.
 //
-// "Design for this wall" -> point at one corner of the area on the wall and pinch, drag to the opposite
-//   corner, let go. The wall itself comes from the headset's room scan (MRUK), so the corners can be out
-//   of reach; with no scan, a corner is wherever he pinches (touching the wall). The area's size goes to
-//   Jarvis, which fits real print sizes to it; the spot is pinned (RoomScale "wall:<project>") so the piece
-//   comes back on the same wall.
+// "Design for this wall" -> point at one corner of the area on the wall and pinch, then the opposite
+//   corner (two separate pinches, or pinch and drag). Where the ray meets the wall comes from the headset's
+//   depth sensing first (real surfaces, any wall -- the first try used only the room scan, and the wall
+//   behind him wasn't in it, 2026-10-26), then the room scan, and only then his fingertips (touching the
+//   wall). Each corner is marked as it's set, and anything that goes wrong is said on screen AND reported
+//   to Jarvis (/wall/event) -- he'd told Jack "wall's drawn" when nothing had arrived. The area's size goes
+//   to Jarvis, which fits real print sizes to it; the spot is pinned (RoomScale "wall:<project>")
 // Each panel hangs 1 inch off the wall like a real floating metal print: the aluminium face (glossy white
 //   base by default -- JarvisMetalPrint shader, with room lights fixed in the world so highlights slide
 //   across it as he moves; that's the walk-around footage for reels), its 1 mm edge, the hanging block
@@ -16,6 +18,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using Meta.XR;
 using Meta.XR.MRUtilityKit;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
@@ -44,15 +47,23 @@ public class WallArt : MonoBehaviour
     readonly List<(Material mat, int render)> _faces = new List<(Material, int)>();
 
     // drawing
-    bool _drawing, _dragging;
+    bool _drawing, _dragging, _haveA;
     Vector3 _a, _b, _normal;
     LineRenderer _drawRect;
+    Transform _markA;
+    string _source = "";
+    EnvironmentRaycastManager _depth;
 
     void Start()
     {
         input.OnPinchDown += PinchDown;
         input.OnPinchHeld += PinchHeld;
         input.OnPinchUp += PinchUp;
+        // Depth-sensed raycasts hit real walls the room scan never covered.
+        if (EnvironmentRaycastManager.IsSupported)
+            _depth = gameObject.AddComponent<EnvironmentRaycastManager>();
+        else
+            Debug.Log("[Jarvis] wall art: depth raycasting not supported here; room scan / touch only");
     }
 
     // --- show / hide ------------------------------------------------------------------------------
@@ -126,10 +137,22 @@ public class WallArt : MonoBehaviour
         room.Pin("wall:" + _projectId, new Pose(_root.position, _root.rotation));
     }
 
-    /// The scanned wall (or any scanned surface facing him) this ray meets.
-    static bool WallHit(Ray ray, out Vector3 point, out Vector3 normal)
+    /// The wall this ray meets: depth sensing (any real surface), else the room scan.
+    bool WallHit(Ray ray, out Vector3 point, out Vector3 normal)
     {
         point = normal = default;
+        if (_depth != null && _depth.Raycast(ray, out var dh, 12f) && dh.status == EnvironmentRaycastHitStatus.Hit)
+        {
+            var n = dh.normalConfidence > 0.3f ? Vector3.ProjectOnPlane(dh.normal, Vector3.up) : Vector3.ProjectOnPlane(-ray.direction, Vector3.up);
+            if (n.sqrMagnitude > 0.2f)
+            {
+                normal = n.normalized;
+                if (Vector3.Dot(normal, -ray.direction) < 0f) normal = -normal;
+                point = dh.point;
+                _source = "depth";
+                return true;
+            }
+        }
         var mruk = MRUK.Instance;
         var r = mruk != null ? mruk.GetCurrentRoom() : null;
         if (r == null || !r.Raycast(ray, 12f, out var hit, out _)) return false;
@@ -138,6 +161,7 @@ public class WallArt : MonoBehaviour
         normal.Normalize();
         if (Vector3.Dot(normal, -ray.direction) < 0f) normal = -normal;    // facing him
         point = hit.point;
+        _source = "scan";
         return true;
     }
 
@@ -153,24 +177,44 @@ public class WallArt : MonoBehaviour
         }
         _drawing = true;
         _dragging = false;
+        _haveA = false;
         input.Capture = true;
-        OnStatus?.Invoke("Point at one corner of the area on the wall and pinch, drag to the opposite corner, let go.");
+        // The room scan isn't loaded until something asks for it; load it (never asks him to scan).
+        var mruk = MRUK.Instance;
+        if (mruk != null && (mruk.Rooms == null || mruk.Rooms.Count == 0))
+            _ = mruk.LoadSceneFromDevice(requestSceneCaptureIfNoDataFound: false);
+        Debug.Log($"[Jarvis] wall draw started (depth {(_depth != null ? "on" : "off")}, scan rooms {mruk?.Rooms?.Count ?? 0})");
+        OnStatus?.Invoke("Point at one corner of the area on the wall and pinch. Then the opposite corner.");
     }
 
     public void CancelDraw()
     {
         _drawing = false;
         _dragging = false;
+        _haveA = false;
         input.Capture = false;
         if (_drawRect != null) Destroy(_drawRect.gameObject);
         _drawRect = null;
+        if (_markA != null) Destroy(_markA.gameObject);
+        _markA = null;
     }
+
+    /// Said on screen and told to Jarvis, so neither of them is guessing.
+    void Report(string text)
+    {
+        Debug.Log("[Jarvis] wall draw: " + text);
+        OnStatus?.Invoke(text);
+        StartCoroutine(Post("/api/headset/wall/event", "{\"text\":" + JsonQuote(text) + "}", null));
+    }
+
+    static string JsonQuote(string s) => "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     bool Corner(bool right, Vector3 pinch, out Vector3 point, out Vector3 normal)
     {
         var ray = input.LastRay(right ? 1 : 0);
         if (ray.direction.sqrMagnitude > 0.5f && WallHit(ray, out point, out normal)) return true;
-        // No scan: he's touching the wall -- the corner is the pinch, the wall faces him.
+        // Nothing sensed: he's touching the wall -- the corner is the pinch, the wall faces him.
+        _source = "touch";
         point = pinch;
         normal = Vector3.ProjectOnPlane(head.position - pinch, Vector3.up).normalized;
         return normal.sqrMagnitude > 0.5f;
@@ -179,10 +223,23 @@ public class WallArt : MonoBehaviour
     void PinchDown(bool right, Vector3 p)
     {
         if (!_drawing) return;
-        if (!Corner(right, p, out _a, out _normal)) return;
-        _b = _a;
-        _dragging = true;
         _drawRight = right;
+        _dragging = true;
+        if (_haveA)
+        {
+            // Second corner by a separate pinch: it's set when this pinch lets go.
+            if (Corner(right, p, out var b, out _)) _b = b;
+            DrawRect();
+            return;
+        }
+        if (!Corner(right, p, out _a, out _normal))
+        {
+            Report("Couldn't find the wall there. Point straight at the wall and pinch again.");
+            _dragging = false;
+            return;
+        }
+        _b = _a;
+        Mark(_a);
     }
 
     bool _drawRight;
@@ -194,17 +251,39 @@ public class WallArt : MonoBehaviour
         DrawRect();
     }
 
+    void Mark(Vector3 at)
+    {
+        if (_markA == null)
+        {
+            var ring = Fx.Ring(transform, "Wall corner", Ui.Accent, 0.004f, 24);
+            ring.useWorldSpace = false;
+            Fx.SetRadius(ring, 0.03f);
+            _markA = ring.transform;
+        }
+        _markA.SetPositionAndRotation(at + _normal * 0.005f, Quaternion.LookRotation(-_normal));
+    }
+
     void PinchUp(bool right, Vector3 p)
     {
         if (!_drawing || !_dragging || right != _drawRight) return;
+        _dragging = false;
         if (Corner(right, p, out var b, out _)) _b = b;
         var wallRight = Vector3.Cross(_normal, Vector3.up).normalized;
         var w = Mathf.Abs(Vector3.Dot(_b - _a, wallRight));
         var h = Mathf.Abs(_b.y - _a.y);
+        if (!_haveA && w < 0.12f && h < 0.12f)
+        {
+            // A pinch that didn't travel: that was the first corner on its own. Wait for the opposite one.
+            _haveA = true;
+            OnStatus?.Invoke($"First corner set ({_source}). Now point at the opposite corner and pinch.");
+            return;
+        }
         if (w < 0.25f || h < 0.2f)
         {
-            _dragging = false;
-            OnStatus?.Invoke("That's small for a wall piece. Point at one corner, pinch, and drag to the opposite corner.");
+            Report(_source == "touch"
+                ? "The wall wasn't sensed, so the corners came from your fingertips and the area was tiny. Point straight at the wall, or walk up and touch the corners."
+                : $"That area is only {w / Inch:0} by {h / Inch:0} inches -- point at the opposite corner of the space and pinch again.");
+            _haveA = true;
             return;
         }
         var plane = new Plane(_normal, _a);
@@ -212,8 +291,7 @@ public class WallArt : MonoBehaviour
         CancelDraw();
         if (!Visible) Build();
         _root.SetPositionAndRotation(centre, Quaternion.LookRotation(-_normal, Vector3.up));
-        Debug.Log($"[Jarvis] wall area drawn: {w / Inch:0} x {h / Inch:0} in");
-        OnStatus?.Invoke($"Wall area: {w / Inch:0} by {h / Inch:0} inches.");
+        Report($"Wall drawn: {w / Inch:0} by {h / Inch:0} inches (from {_source}).");
         StartCoroutine(SendArea(w / Inch, h / Inch));
     }
 
@@ -296,8 +374,12 @@ public class WallArt : MonoBehaviour
         var client = (string)project["client"];
         var price = (string)s["price"];
         var rendering = (bool?)s["rendering"] ?? false;
+        var lastRound = s["last_round"] as JObject;
+        var error = lastRound != null && lastRound["error"] != null && lastRound["error"].Type != JTokenType.Null
+            ? (string)lastRound["error"] : null;
         _label.text = $"<b>{Ui.Clip(title, 28)}</b>{(string.IsNullOrEmpty(client) ? "" : " · " + Ui.Clip(client, 20))}" +
-                      $" · round {_round}{(price != null ? " · " + price : "")}{(rendering ? " · <color=#ffb33a>rendering…</color>" : "")}";
+                      $" · round {_round}{(price != null ? " · " + price : "")}{(rendering ? " · <color=#ffb33a>rendering…</color>" : "")}" +
+                      (error != null ? $"\n<color=#ff6b5c>Render failed: {Ui.Clip(error, 60)}</color>" : "");
         var version = (int)project["version"];
         if (version == _version) return;
         _version = version;

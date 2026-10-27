@@ -173,6 +173,17 @@ def direct(db_path: str, pid: int | None, notes: str | None = None, client: str 
 
 # --- the wall and the layout ----------------------------------------------------------------------
 
+def note_event(db_path: str, text: str) -> None:
+    """Something the headset reports (the wall drawn, or why drawing failed) -- shown to the brain in get."""
+    p = get(db_path)
+    if p is None:
+        return
+    brief = p["brief"]
+    brief["last_event"] = {"at": _now(), "text": text[:300]}
+    with closing(_conn(db_path)) as conn:
+        _touch(conn, p["id"], brief=json.dumps(brief))
+
+
 def set_wall(db_path: str, pid: int | None, width_in: float, height_in: float) -> dict:
     p = _need(db_path, pid)
     w, h = float(width_in), float(height_in)
@@ -323,7 +334,7 @@ def _bridge(db_path: str):
 
 
 def render(db_path: str, pid: int | None, prompt: str | None = None, prompts: list[str] | None = None,
-           negative: str = "", bridge=None) -> dict:
+           negative: str = "", bridge=None, wait: float = 8.0) -> dict:
     """Start a round: one render for a single print or a split layout (the whole outline's shape), or one
     per panel for a set (prompts[i] for panel i, else prompt for all). Renders finish in the background."""
     p = _need(db_path, pid)
@@ -342,6 +353,12 @@ def render(db_path: str, pid: int | None, prompt: str | None = None, prompts: li
         for t in lay["tiles"]:
             text = prompts[t["i"]] if prompts and t["i"] < len(prompts) else (prompt or prompts[-1])
             jobs.append((t["i"], text, t["w"], t["h"]))
+    if bridge is None:
+        # 2026-10-26: simrig's ComfyUI was wedged (CUDA out of memory) and every render failed seconds after
+        # being queued -- while Jarvis told him "it should be on your wall any moment". Refuse up front.
+        why = render_blocker(db_path)
+        if why:
+            raise WallArtError(why)
     bridge = bridge or _bridge(db_path)
     rnd = p["round"] + 1
     started = []
@@ -358,7 +375,36 @@ def render(db_path: str, pid: int | None, prompt: str | None = None, prompts: li
                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (p["id"], rnd, panel, text.strip()[:2000], job_id, w, h, _now()))
             started.append({"render": cur.lastrowid, "panel": panel, "size_px": [w, h], "job": job_id})
         _touch(conn, p["id"], round=rnd, status="designing")
-    return {"round": rnd, "renders": started, "note": "rendering on simrig (about 30 s each); the headset shows them as they land"}
+    # A queue that fails a job does it within seconds: wait a moment so a failure is reported now, not
+    # discovered when he walks over to an empty wall.
+    deadline = time.monotonic() + wait
+    failed = []
+    while time.monotonic() < deadline:
+        sync(db_path, bridge)
+        rows = [r for r in renders(db_path, p["id"], rnd)]
+        failed = [r for r in rows if r["status"] == "failed"]
+        if failed or all(r["status"] == "done" for r in rows):
+            break
+        time.sleep(1.5)
+    if failed:
+        raise WallArtError(f"the render failed straight away: {failed[0]['error']}")
+    return {"round": rnd, "renders": started, "status": "rendering",
+            "note": ("QUEUED on simrig, not finished: about 30 s per picture. Do NOT tell him it's on his wall until "
+                     "wall_art get shows an image on the panels.")}
+
+
+def render_blocker(db_path: str) -> str | None:
+    """Why nothing can render right now (simrig reserved, or its image server not answering), else None."""
+    from .gpu_bridge import simrig_reserved
+    if simrig_reserved(db_path):
+        return "simrig is reserved right now (racing/gaming), so renders would just wait -- tell him, or ask him to free it"
+    from .. import config
+    from .comfy_client import ComfyClient
+    host = getattr(config.load_config(), "comfy_host", None)
+    if host and not ComfyClient(host, timeout=10).reachable():
+        return ("simrig's image server (ComfyUI) isn't responding, so nothing can render -- it needs restarting on simrig "
+                "(tell him plainly; don't promise a picture)")
+    return None
 
 
 def sync(db_path: str, bridge=None) -> int:
@@ -455,7 +501,9 @@ def state(db_path: str, pid: int | None = None) -> dict:
     lay = p.get("layout")
     panels = []
     shown = showing(db_path, p["id"]) if lay else {}
-    rendering = any(r["status"] == "rendering" for r in renders(db_path, p["id"], p["round"])) if p["round"] else False
+    latest = renders(db_path, p["id"], p["round"]) if p["round"] else []
+    rendering = any(r["status"] == "rendering" for r in latest)
+    failed = [r for r in latest if r["status"] == "failed"]
     for t in (lay or {}).get("tiles", []):
         r = shown.get(-1) if p["mode"] in ("single", "split") else shown.get(t["i"])
         panel = {**t}
@@ -474,6 +522,10 @@ def state(db_path: str, pid: int | None = None) -> dict:
     return {"project": {k: p[k] for k in ("id", "title", "client", "purpose", "status", "mode", "finish", "round", "version")},
             "wall_in": [p.get("wall_w_in"), p.get("wall_h_in")], "layout": {k: lay[k] for k in ("name", "width_in", "height_in")} if lay else None,
             "panels": panels, "rendering": rendering, "standoff_in": STANDOFF_IN,
+            "last_round": {"round": p["round"], "rendering": rendering, "failed": len(failed),
+                           "error": failed[0]["error"] if failed else None,
+                           "done": sum(1 for r in latest if r["status"] == "done")} if p["round"] else None,
+            "wall_drawn": bool(p.get("wall_w_in")),
             "price": f"${q['sell_cents'] / 100:,.0f}" if q else None, "brief": p["brief"]}
 
 

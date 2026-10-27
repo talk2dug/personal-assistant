@@ -70,12 +70,12 @@ def test_rounds_render_land_and_can_be_chosen(dbp, tmp_path):
     wa.start(dbp, "Lobby")
     wa.set_wall(dbp, None, 96, 60)
     wa.set_layout(dbp, None, "triptych", "set")
-    r1 = wa.render(dbp, None, prompt="blue ridge at dusk", bridge=b)
+    r1 = wa.render(dbp, None, prompt="blue ridge at dusk", bridge=b, wait=0)
     assert r1["round"] == 1 and len(r1["renders"]) == 3
 
     b.finish(tmp_path)
     assert wa.sync(dbp, bridge=b) == 3
-    r2 = wa.render(dbp, None, prompts=["a", "b", "c"], bridge=b)
+    r2 = wa.render(dbp, None, prompts=["a", "b", "c"], bridge=b, wait=0)
     b.finish(tmp_path)
     wa.sync(dbp, bridge=b)
     shown = wa.showing(dbp, wa.get(dbp)["id"])
@@ -100,3 +100,16 @@ def test_render_sizes_follow_the_panel_shape():
     w, h = wa._render_size(36, 24)
     assert w % 64 == 0 and h % 64 == 0 and w / h == pytest.approx(1.5, rel=0.05)
     assert w * h <= wa.RENDER_MP * 1.1
+
+
+def test_a_render_that_fails_at_once_is_reported(dbp, tmp_path):
+    class Failing(FakeBridge):
+        def submit(self, *a, **k):
+            n = super().submit(*a, **k)
+            self.jobs[n].update(status="failed", error="ComfyUI is not responding")
+            return n
+    wa.start(dbp, "Lobby")
+    wa.set_layout(dbp, None, "single")
+    with pytest.raises(wa.WallArtError, match="failed straight away"):
+        wa.render(dbp, None, prompt="icebergs", bridge=Failing(), wait=2)
+

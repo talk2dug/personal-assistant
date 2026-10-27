@@ -62,6 +62,18 @@ async def area(request: Request):
         raise HTTPException(400, str(e))
 
 
+@router.post("/event")
+async def event(request: Request):
+    """The headset says what happened ({text}: the wall drawn, or why a drawing didn't take)."""
+    require_owner(request)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    await _run(wall_art.note_event, request.app.state.cfg.db_path, str(body.get("text") or "")[:300])
+    return {"ok": True}
+
+
 @router.post("/choose")
 async def choose(request: Request):
     """Browse rounds from the headset: {round} shows that round's pictures on the wall."""

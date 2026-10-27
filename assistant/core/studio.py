@@ -1598,12 +1598,19 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
         lines.append(f"{name}: {size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} mm, ~{grams:.0f} g")
     if not files:
         raise StudioError("; ".join(problems) or "nothing printable")
-    token = secrets.token_hex(4)
-    _print_tokens[token] = {"files": files, "material": mat, "location": (location or "home").lower(), "printer": pin,
-                            "design": ctx["row"]["id"], "name": ctx["row"]["name"], "at": time.time(),
-                            "quality": quality or "standard", "settings": chosen}
     eff = {**print_farm.BASE_SETTINGS, "orient": "auto", **print_farm.print_defaults(cfg.db_path).get("*", {}),
            **print_farm.print_defaults(cfg.db_path).get(mat, {}), **chosen}
+    # Parts that fit together go on one bed (2026-10-27: six brackets were printing one at a time).
+    # Packed for the chosen printer's bed, else the smallest in the fleet.
+    bed = (print_farm.BEDS[print_farm.profile_for((printers.find(cfg.db_path, pin) or {}).get("model"))] if pin
+           else min(print_farm.BEDS.values()))
+    by_path = {f["path"]: f for f in files}
+    plates = [[by_path[p] for p in group]
+              for group in print_farm.plan_plates(list(by_path), eff["orient"], bed)]
+    token = secrets.token_hex(4)
+    _print_tokens[token] = {"plates": plates, "material": mat, "location": (location or "home").lower(), "printer": pin,
+                            "design": ctx["row"]["id"], "name": ctx["row"]["name"], "at": time.time(),
+                            "quality": quality or "standard", "settings": chosen}
     how = (f"{quality or 'standard'} quality, " + ("laid on their best faces" if eff["orient"] == "auto" else "as designed")
            + f", adhesion {eff['adhesion']}" + (f" ({eff['brim_mm']:g} mm brim)" if eff["adhesion"] == "brim" else "")
            + f", supports {eff['supports']}" + (f", {eff['infill']}% infill" if eff.get("infill") is not None else "")
@@ -1613,12 +1620,16 @@ def print_plan(cfg, material: str | None = None, location: str = "home", parts: 
     elif pin and not loaded:
         problems.append(f"I don't know what filament is on {pin} -- tell me before it can start")
     where = f"on {pin}" if pin else f"at {location}"
-    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, {where} -- {how}: " + "; ".join(lines)
+    beds = (f"all on one bed" if len(plates) == 1 else
+            f"on {len(plates)} beds (" + ", ".join(str(len(p)) for p in plates) + " parts)")
+    plan = (f"{len(files)} part{'s' if len(files) != 1 else ''} in {mat}, {beds}, {where} -- {how}: " + "; ".join(lines)
             + (f". Problems: {'; '.join(problems)}" if problems else "")
-            + (f". They print on {pin} only, one at a time, each once you mark its bed clear." if pin else
-               ". Each prints on whichever printer is idle with that filament once you mark its bed clear."))
+            + (f". {'Each bed prints' if len(plates) > 1 else 'It prints'} on {pin} only, once you mark its bed clear." if pin else
+               f". {'Each bed prints' if len(plates) > 1 else 'It prints'} on whichever printer is idle with that filament "
+               "once you mark its bed clear."))
     return {"plan": plan, "token": token, "parts": files, "problems": problems, "settings": eff,
-            "quality": quality or "standard", "printer": pin, "material": mat}
+            "quality": quality or "standard", "printer": pin, "material": mat,
+            "plates": [[f["name"] for f in p] for p in plates]}
 
 
 def print_confirm(cfg, token: str) -> dict:
@@ -1627,14 +1638,17 @@ def print_confirm(cfg, token: str) -> dict:
         raise StudioError("that print plan has expired -- ask for the plan again")
     from . import print_farm
     queued = []
-    for f in job["files"]:
+    for plate in job["plates"]:
         # Studio parts come out posed as in the assembly (a leg standing on its toe): lay each on its
-        # best face before slicing, unless he chose otherwise.
-        j = print_farm.add_job(cfg.db_path, f["path"], name=f"{job['name']}: {f['name']}", material=job["material"],
-                               location=job["location"], quality=job.get("quality") or "standard",
+        # best face before slicing, unless he chose otherwise. One job per bed.
+        names = [f["name"] for f in plate]
+        label = names[0] if len(names) == 1 else f"{len(names)} parts ({', '.join(names)})"
+        j = print_farm.add_job(cfg.db_path, plate[0]["path"], name=f"{job['name']}: {label}"[:200],
+                               material=job["material"], location=job["location"],
+                               quality=job.get("quality") or "standard",
                                settings={"orient": "auto", **(job.get("settings") or {})},
-                               printer=job.get("printer"))
-        queued.append({"job": j["id"], "name": f["name"]})
+                               printer=job.get("printer"), parts=[f["path"] for f in plate])
+        queued.append({"job": j["id"], "name": label})
     return {"ok": True, "queued": queued,
             "message": f"Queued {len(queued)} job{'s' if len(queued) != 1 else ''} ({job['material']}"
                        + (f", on {job['printer']} only). They start when its bed is marked clear." if job.get("printer") else

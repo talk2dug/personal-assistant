@@ -97,6 +97,9 @@ def _conn(db_path: str) -> sqlite3.Connection:
     if "pin" not in cols:                          # 2026-10-27: "print this part on that printer"
         conn.execute("ALTER TABLE print_jobs ADD COLUMN pin TEXT")
         conn.commit()
+    if "parts" not in cols:                        # 2026-10-27: several parts on one bed (JSON list of files)
+        conn.execute("ALTER TABLE print_jobs ADD COLUMN parts TEXT")
+        conn.commit()
     return conn
 
 
@@ -193,6 +196,12 @@ def slice_job(db_path: str, job: dict, printer: dict, material: str) -> dict:
     tune = tuning(db_path, printer["name"], material)
     settings = effective_settings(db_path, job, material)
     turned, info = "", None
+    try:
+        parts = json.loads(job.get("parts") or "null")
+    except (ValueError, TypeError):
+        parts = None
+    if parts and len(parts) > 1:
+        return _slice_plate(db_path, job, prof, material, tune, settings, parts)
     if settings.get("orient") == "auto" and src.lower().endswith((".stl", ".3mf")):
         src, info = oriented_source(src)
         turned = (f"laid on its best face ({info['contact_mm2']:.0f} mm2 on the bed); " if info.get("turned")
@@ -205,6 +214,34 @@ def slice_job(db_path: str, job: dict, printer: dict, material: str) -> dict:
         settings = {**settings, "supports": sup}
         if st:
             why += f"; supports {sup} ({st['overhang_mm2']:.0f} mm2 overhang)"
+    return _run_slicer(db_path, job, src, prof, material, tune, settings, adhesion, why)
+
+
+def _slice_plate(db_path: str, job: dict, prof: str, material: str, tune: dict, settings: dict,
+                 parts: list[str]) -> dict:
+    """Several parts on one bed: each judged on its own for brim and supports, then sliced together."""
+    orient = settings.get("orient") or "auto"
+    laid_parts = [laid(p, orient)[0] for p in parts]
+    adhesion, why = "skirt", f"{len(parts)} parts on one bed"
+    if settings.get("adhesion") == "auto":
+        needs = [(os.path.basename(p), w) for p, (a, w) in zip(parts, (adhesion_for(settings, lp) for lp in laid_parts))
+                 if a == "brim"]
+        if needs:
+            adhesion, why = "brim", f"{why}; brim because {needs[0][1]} ({needs[0][0][-40:]})"
+    else:
+        adhesion, why = adhesion_for(settings, laid_parts[0])
+        why = f"{len(parts)} parts on one bed; {why}"
+    if settings.get("supports") == "auto":
+        worst = max((model_stats(lp) or {}).get("overhang_mm2", 0) for lp in laid_parts)
+        sup = "plate" if worst > SUPPORT_AUTO_MM2 else "off"
+        settings = {**settings, "supports": sup}
+        why += f"; supports {sup} (worst part {worst:.0f} mm2 overhang)"
+    src = build_plate(parts, orient, BEDS[prof])
+    return _run_slicer(db_path, job, src, prof, material, tune, settings, adhesion, why)
+
+
+def _run_slicer(db_path: str, job: dict, src: str, prof: str, material: str, tune: dict, settings: dict,
+                adhesion: str, why: str) -> dict:
     args = slice_args(src, prof, material, job["quality"], int(job["copies"] or 1), tune,
                       settings_args(settings, adhesion, material, tune))
     logger.info("print_farm: job %s slices with %s (%s), supports %s", job.get("id"), adhesion, why, settings.get("supports"))
@@ -355,6 +392,96 @@ def oriented_source(src: str) -> tuple[str, dict]:
     return out, info
 
 
+# --- plates -------------------------------------------------------------------------------
+#
+# 2026-10-27, Jack: six brackets that all fit on one bed were printing one at a time. A job can hold
+# several parts; they're laid on their faces and packed onto one bed here. PrusaSlicer can't do it:
+# 2.9.6's --merge crashes (0xC0000005), and without it several inputs slice to the same file in turn.
+
+PLATE_GAP = 12        # mm between parts: a 5 mm brim each side and room to spare
+PLATE_MARGIN = 8      # mm kept clear round the bed's edge
+
+
+def laid(src: str, orient: str) -> tuple[str, dict | None]:
+    """The part as it will sit on the bed: on its best face when orient is auto."""
+    if orient == "auto" and src.lower().endswith((".stl", ".3mf")):
+        return oriented_source(src)
+    return src, None
+
+
+def _xy_size(src: str) -> tuple[float, float]:
+    v, _ = _mesh(src)
+    span = v.max(axis=0) - v.min(axis=0)
+    return float(span[0]), float(span[1])
+
+
+def pack(sizes: list[tuple[float, float]], bed: tuple[float, float]) -> list[list[tuple[int, float, float, bool]]]:
+    """Shelf-pack part footprints onto as few beds as possible. Each plate is a list of
+    (index, x, y, turned 90 degrees) with x, y the footprint's corner from the bed's corner."""
+    W, H = bed[0] - 2 * PLATE_MARGIN, bed[1] - 2 * PLATE_MARGIN
+    items = []
+    for i, (w, d) in enumerate(sizes):
+        turn = d > w and d <= W                       # long side across the bed: shallower shelves
+        items.append((i, d if turn else w, w if turn else d, turn))
+    items.sort(key=lambda it: -it[2])
+    plates: list[list] = []
+    shelves: list[list[dict]] = []                    # per plate: shelves {y, h, x}
+    for i, w, d, turn in items:
+        placed = False
+        for p, plate in enumerate(plates):
+            for sh in shelves[p]:
+                if sh["x"] + w <= W and d <= sh["h"]:
+                    plate.append((i, sh["x"], sh["y"], turn))
+                    sh["x"] += w + PLATE_GAP
+                    placed = True
+                    break
+            if placed:
+                break
+            top = shelves[p][-1]["y"] + shelves[p][-1]["h"] + PLATE_GAP
+            if top + d <= H and w <= W:
+                shelves[p].append({"y": top, "h": d, "x": w + PLATE_GAP})
+                plate.append((i, 0.0, top, turn))
+                placed = True
+                break
+        if not placed:                                # a new bed (a part too big for any bed still gets one)
+            plates.append([(i, 0.0, 0.0, turn)])
+            shelves.append([{"y": 0.0, "h": d, "x": w + PLATE_GAP}])
+    return plates
+
+
+def plan_plates(srcs: list[str], orient: str, bed: tuple[float, float]) -> list[list[str]]:
+    """Which parts print together: groups of source files, one group per bed."""
+    sizes = [_xy_size(laid(s, orient)[0]) for s in srcs]
+    return [[srcs[i] for i, *_ in sorted(plate)] for plate in pack(sizes, bed)]
+
+
+def build_plate(srcs: list[str], orient: str, bed: tuple[float, float]) -> str:
+    """One model file holding every part, each on its face, packed with room for brims."""
+    stats = [(s, os.stat(s).st_size, os.stat(s).st_mtime) for s in srcs]
+    key = hashlib.sha256(json.dumps([stats, orient, list(bed), PLATE_GAP, "plate-v1"]).encode()).hexdigest()[:12]
+    out = os.path.join(OUT_DIR, f"plate_{key}.stl")
+    if os.path.exists(out):
+        return out
+    meshes = []
+    for s in srcs:
+        v, t = _mesh(laid(s, orient)[0])
+        meshes.append((v - v.min(axis=0), t))
+    plates = pack([(float(v[:, 0].max()), float(v[:, 1].max())) for v, _ in meshes], bed)
+    if len(plates) > 1:
+        raise ValueError(f"{len(srcs)} parts don't fit on one {bed[0]:.0f} mm bed")
+    vs, ts, base = [], [], 0
+    for i, x, y, turn in plates[0]:
+        v, t = meshes[i]
+        if turn:                                      # 90 degrees about Z, back into the positive quadrant
+            v = np.column_stack([v[:, 1], v[:, 0].max() - v[:, 0], v[:, 2]])
+        vs.append(v + np.array([x, y, 0.0]))
+        ts.append(t + base)
+        base += len(v)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    _write_stl(out, np.vstack(vs), np.vstack(ts))
+    return out
+
+
 # --- the queue ----------------------------------------------------------------------------
 
 def resolve_model(db_path: str, ref: str) -> dict | None:
@@ -384,7 +511,11 @@ def resolve_model(db_path: str, ref: str) -> dict | None:
 
 def add_job(db_path: str, source: str, name: str | None = None, material: str | None = None,
             quality: str = "standard", copies: int = 1, location: str = "any", priority: int = 0,
-            settings: dict | None = None, printer: str | None = None) -> dict:
+            settings: dict | None = None, printer: str | None = None, parts: list[str] | None = None) -> dict:
+    """parts: several model files printed together on one bed (source is then the first)."""
+    for f in parts or []:
+        if not os.path.exists(f) or not f.lower().endswith((".stl", ".3mf", ".obj")):
+            raise ValueError(f"a plate part must be an .stl, .3mf or .obj file: {f}")
     if not os.path.exists(source):
         raise ValueError(f"no file at {source}")
     if os.path.splitext(source)[1].lower() not in (".stl", ".3mf", ".obj", ".gcode"):
@@ -397,11 +528,12 @@ def add_job(db_path: str, source: str, name: str | None = None, material: str | 
     own = validate_settings(settings)
     pin = pin_printer(db_path, printer)
     with closing(_conn(db_path)) as conn:
-        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at, settings, pin)
-                              VALUES (?,?,?,?,?,?,?,?,?,?)""",
+        cur = conn.execute("""INSERT INTO print_jobs (name, source, material, quality, copies, location, priority, created_at, settings, pin, parts)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                            (name or os.path.splitext(os.path.basename(source))[0], source, mat, quality,
                             max(1, int(copies or 1)), location, int(priority or 0), _now(),
-                            json.dumps(own) if own else None, pin))
+                            json.dumps(own) if own else None, pin,
+                            json.dumps(parts) if parts and len(parts) > 1 else None))
         conn.commit()
         return get_job(db_path, cur.lastrowid)
 

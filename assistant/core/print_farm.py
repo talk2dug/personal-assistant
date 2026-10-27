@@ -769,8 +769,19 @@ def prepare(host: str, bed_temp: int) -> None:
     _alive(host, "uploading")
     for script, timeout in ((f"M140 S{bed_temp}\nM104 S{PREP_NOZZLE}", 30), ("G28", 240), ("WIPE_NOZZLE", 240),
                             (f"M190 S{bed_temp}", 900), ("BED_MESH_CALIBRATE", 900)):
+        if script == "BED_MESH_CALIBRATE" and _homed(host) != "xyz":
+            # kobra-1 (job 23, 2026-10-27) lost its homing during the bed wait and Rinkhals' levelling
+            # script refused "Must home axis first"; it didn't happen again by hand, so just re-home.
+            logger.warning("print farm: %s lost its homing before levelling -- homing again", host)
+            printers.gcode(host, "G28", timeout=240)
+            _alive(host, "re-homing")
         printers.gcode(host, script, timeout=timeout)
         _alive(host, script.split()[0])
+
+
+def _homed(host: str) -> str:
+    return printers.moonraker(host, "/printer/objects/query?toolhead=homed_axes").get("status", {}) \
+        .get("toolhead", {}).get("homed_axes") or ""
 
 
 def run_job(db_path: str, job_id: int, say=None) -> None:

@@ -246,7 +246,10 @@ def _run_slicer(db_path: str, job: dict, src: str, prof: str, material: str, tun
                       settings_args(settings, adhesion, material, tune))
     logger.info("print_farm: job %s slices with %s (%s), supports %s", job.get("id"), adhesion, why, settings.get("supports"))
     st = os.stat(src)
-    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args]).encode()).hexdigest()[:12]
+    # The profiles' contents count too: a fixed start gcode must not be served a stale cached slice.
+    loaded = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--load"]
+    prof_stamp = [(f, os.stat(f).st_mtime) for f in loaded if os.path.exists(f)]
+    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args, prof_stamp]).encode()).hexdigest()[:12]
     base = re.sub(r"[^A-Za-z0-9]+", "_", job["name"]).strip("_")[:40] or "job"
     os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, f"{base}_{prof}_{material}_{job['quality']}_{key}.gcode")

@@ -754,13 +754,23 @@ def dispatch(db_path: str, say=None, run_async: bool = True) -> list[dict]:
     return started
 
 
+def _alive(host: str, after: str) -> None:
+    """Rinkhals answers 200 to gcode even once Klipper has shut down (kobra-1, 2026-10-27: it died
+    on the first heat command and every later step still said OK) -- so ask Klipper itself."""
+    hooks = printers.moonraker(host, "/printer/objects/query?webhooks").get("status", {}).get("webhooks", {})
+    if hooks.get("state") != "ready":
+        msg = (hooks.get("state_message") or hooks.get("state") or "not ready").strip().splitlines()[0]
+        raise RuntimeError(f"Klipper is {hooks.get('state')} after {after}: {msg} -- power-cycle the printer "
+                           "(a firmware restart doesn't clear this)")
+
+
 def prepare(host: str, bed_temp: int) -> None:
     """Heat, home, wipe, level -- through the API (the firmware skips these inside gcode)."""
-    printers.gcode(host, f"M140 S{bed_temp}\nM104 S{PREP_NOZZLE}")
-    printers.gcode(host, "G28", timeout=240)
-    printers.gcode(host, "WIPE_NOZZLE", timeout=240)
-    printers.gcode(host, f"M190 S{bed_temp}", timeout=900)
-    printers.gcode(host, "BED_MESH_CALIBRATE", timeout=900)
+    _alive(host, "uploading")
+    for script, timeout in ((f"M140 S{bed_temp}\nM104 S{PREP_NOZZLE}", 30), ("G28", 240), ("WIPE_NOZZLE", 240),
+                            (f"M190 S{bed_temp}", 900), ("BED_MESH_CALIBRATE", 900)):
+        printers.gcode(host, script, timeout=timeout)
+        _alive(host, script.split()[0])
 
 
 def run_job(db_path: str, job_id: int, say=None) -> None:

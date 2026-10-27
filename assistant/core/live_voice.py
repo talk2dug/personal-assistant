@@ -283,6 +283,14 @@ _COMMANDS = [
      "Gimbal holding, sir."),
     ("gimbal_center", r"(?:re-? ?)?cent(?:er|re) (?:the )?(?:gimbal|camera|view)|recent(?:er|re)",
      "Centred, sir."),
+    # Wall art (WallArt.cs): metal prints designed for a real wall.
+    ("wall_draw", r"(?:let'?s )?(?:design|make|create|do) (?:some )?(?:art |a piece |metal prints? )?(?:for )?(?:this|that|the|my) wall"
+                  r"|(?:draw|mark|measure|outline) (?:the |this |my )?(?:wall|art area|print area)",
+     "Pinch one corner of the area on the wall, sir, then the opposite corner."),
+    ("wall_show", r"(?:show|bring up|put up|open) (?:me )?(?:the |my )?(?:wall art|wall piece|metal prints?|prints on the wall)",
+     "Here it is, sir."),
+    ("wall_hide", r"(?:hide|close|take down|put away) (?:the |my )?(?:wall art|wall piece|metal prints?|prints on the wall)",
+     "Taken down, sir."),
     # Naming the room he's standing in (RoomScale.cs): the headset pins it and tells Jarvis where he is.
     ("room_here", r"(?:this is|we'?re in|i'?m in|call this|this room is|name this) (?:the |my |our )?"
                   r"((?:living|dining|laundry|art|guest|bath|family|game|spare|front|back|craft|print|music|sewing|work|bed)? ?"

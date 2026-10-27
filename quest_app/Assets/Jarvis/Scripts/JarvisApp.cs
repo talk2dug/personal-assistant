@@ -62,6 +62,7 @@ sticky note, a light, or Canvas for my latest work.
     DayWall _day;
     FarmView _farm;
     RoomScale _room;
+    WallArt _wall;
     DocViewer _docs;
     ModelView _models;
     MjpegView _camView;
@@ -263,6 +264,19 @@ sticky note, a light, or Canvas for my latest work.
         _farm.Token = () => Token;
         _farm.OpenCamera = (key, title) => _camView.Open(key, title);
         wrist.Items.Add(("Printers", _farm.Toggle));
+        // Metal prints designed for a real wall (WallArt.cs): "design for this wall".
+        _wall = gameObject.AddComponent<WallArt>();
+        _wall.head = orb.head;
+        _wall.input = input;
+        _wall.room = room;
+        _wall.Http = () => Http;
+        _wall.Token = () => Token;
+        _wall.OnStatus += s => orb.Status(s);
+        wrist.Items.Add(("Wall art", () =>
+        {
+            if (_wall.Visible) _wall.Hide();
+            else _wall.Show();
+        }));
         var appFocus = gameObject.AddComponent<AppFocus>();
         appFocus.head = orb.head;
         appFocus.JarvisTalking = () => player.Busy;
@@ -466,7 +480,10 @@ sticky note, a light, or Canvas for my latest work.
         {
             case "desk_here": desk.SetHere(); break;
             case "desk_draw": desk.BeginDraw(); break;
-            case "desk_draw_cancel": desk.CancelDraw(); break;
+            case "desk_draw_cancel":
+                desk.CancelDraw();
+                _wall.CancelDraw();
+                break;
             case "desk_clear": desk.Clear(); break;
             case "board_show":
                 if (desk.Desk == null) board.Attach(null, Vector2.zero);
@@ -508,6 +525,9 @@ sticky note, a light, or Canvas for my latest work.
             case "rover_open": _rover.Open(); break;
             case "rover_close": _rover.Close(); break;
             case "farm_show": _farm.Show(); break;
+            case "wall_draw": _wall.BeginDraw(); break;
+            case "wall_show": _wall.Show(); break;
+            case "wall_hide": _wall.Hide(); break;
             case "farm_hide": _farm.Hide(); break;
             case "studio_open": _studio.Open(); break;
             case "studio_close": _studio.Close(); break;

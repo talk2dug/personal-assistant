@@ -41,6 +41,10 @@ public class HandInput : MonoBehaviour
     /// This hand (0 left, 1 right) is pinching, and where between thumb and index.
     public bool IsPinching(int i) => i >= 0 && i < 2 && _pinching[i];
     public Vector3 PinchPosition(int i) => _grabPoint[Mathf.Clamp(i, 0, 3)];
+    /// Where this pointer's ray is aimed (0 left hand, 1 right hand, 2/3 controllers) -- for marking things
+    /// out of reach (WallArt's corners).
+    public Ray LastRay(int i) => _lastRay[Mathf.Clamp(i, 0, 3)];
+    readonly Ray[] _lastRay = new Ray[4];
     /// False: no rays at all -- hands only work on what they touch ("pointers off").
     public bool RaysEnabled = true;
 
@@ -166,6 +170,7 @@ public class HandInput : MonoBehaviour
         // Near things: work by touch, not by ray. (Not while this hand is dragging something by its
         // ray, or holding the desktop's screen.)
         _grabPoint[i] = pinchPoint;
+        _lastRay[i] = ray;
         var grabInput = hand != null ? pinch || _twoFinger[i] : OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, controller.Value);
         if (!Capture && (_grabBy != i || _direct) && _surfacePressed[i] == null
             && NearField(i, hand != null ? (i == 1 ? rightSkeleton : leftSkeleton) : null, grabInput, pinchPoint))

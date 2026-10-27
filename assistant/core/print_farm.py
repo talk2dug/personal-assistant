@@ -919,6 +919,50 @@ def _homed(host: str) -> str:
         .get("toolhead", {}).get("homed_axes") or ""
 
 
+def _mesh_adjust(host: str) -> tuple[str, float, float]:
+    """(print state, gcode Z, how far the bed mesh is moving the nozzle right now)."""
+    st = printers.moonraker(host, "/printer/objects/query?print_stats=state&gcode_move=gcode_position"
+                                  "&toolhead=position").get("status", {})
+    gz = st["gcode_move"]["gcode_position"][2]
+    return st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz
+
+
+def hold_mesh(host: str, name: str, minutes: float = 20) -> None:
+    """Keep the full bed mesh on through the first layer.
+
+    kobra-1, 2026-10-27: a print started through Rinkhals/Anycubic's print task runs with mesh
+    compensation OFF -- the nozzle got exactly 0.000 correction on a bed 2 mm out of level, and
+    BED_MESH_PROFILE LOAD=default inside the gcode file didn't stick. The same command sent through the
+    API once the print was running turned it on at once (-0.27..-0.49 mm on the low side). So: once it's
+    printing low down, load it; if the correction then reads exactly zero three times running, load it
+    again. Done when the first layer is behind it."""
+    import time
+    deadline, loaded, zero = time.time() + minutes * 60, False, 0
+    while time.time() < deadline:
+        time.sleep(4)
+        try:
+            state, gz, adj = _mesh_adjust(host)
+        except Exception:                                           # noqa: BLE001
+            continue
+        if state not in ("printing", "paused"):
+            if loaded:
+                return                                              # finished or cancelled
+            continue
+        if gz > 1.0:
+            if loaded:
+                return                                              # past the first layer
+            continue
+        zero = zero + 1 if abs(adj) < 0.0005 else 0
+        if not loaded or zero >= 3:
+            try:
+                printers.gcode(host, "BED_MESH_PROFILE LOAD=default")
+                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f)", name, gz, adj)
+            except Exception:                                       # noqa: BLE001
+                logger.exception("print farm: %s -- couldn't load the bed mesh", name)
+            loaded, zero = True, 0
+    logger.warning("print farm: %s -- gave up holding the bed mesh after %.0f min", name, minutes)
+
+
 def run_job(db_path: str, job_id: int, say=None) -> None:
     job = get_job(db_path, job_id)
     printer = printers.find(db_path, job["printer"]) if job else None
@@ -942,6 +986,8 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         step = "starting"
         _update_job(db_path, job_id, step="starting")
         printers.act(printer["host"], "start", remote)
+        threading.Thread(target=hold_mesh, args=(printer["host"], printer["name"]), daemon=True,
+                         name=f"print-mesh-{job_id}").start()
         printed = True
         _update_job(db_path, job_id, status="printing", step=None, started_at=_now())
         with closing(_conn(db_path)) as conn:

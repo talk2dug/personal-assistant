@@ -980,7 +980,7 @@ def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) 
     again. Done when the first layer is behind it.
 
     z_offset is the printer's own first-layer offset (printers.z_offset; kobra3-164 needed -0.1 mm on
-    2026-10-27). It's set with every load, because Anycubic's levelling and print start reset it."""
+    2026-10-27). It's nudged once, on the first load, on top of Anycubic's own automatic offset."""
     import time
     deadline, loaded, zero = time.time() + minutes * 60, False, 0
     while time.time() < deadline:
@@ -1000,9 +1000,14 @@ def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) 
         zero = zero + 1 if abs(adj) < 0.0005 else 0
         if not loaded or zero >= 3:
             try:
-                printers.gcode(host, f"BED_MESH_PROFILE LOAD=default\nSET_GCODE_OFFSET Z={float(z_offset):.3f} MOVE=1")
-                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f), Z offset %+.2f",
-                            name, gz, adj, float(z_offset))
+                printers.gcode(host, "BED_MESH_PROFILE LOAD=default")
+                if not loaded and z_offset:
+                    # Once, and only as a nudge (Z_ADJUST): an absolute SET_GCODE_OFFSET Z=0 sent with every load
+                    # wiped Anycubic's own automatic Z offset, and 164, 166 and 168 all laid their first layers
+                    # too high (2026-10-27 22:12-22:16). Nothing is sent for a printer without an offset.
+                    printers.gcode(host, f"SET_GCODE_OFFSET Z_ADJUST={float(z_offset):.3f} MOVE=1")
+                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f)%s", name, gz, adj,
+                            f", Z offset nudged {float(z_offset):+.2f}" if not loaded and z_offset else "")
             except Exception:                                       # noqa: BLE001
                 logger.exception("print farm: %s -- couldn't load the bed mesh", name)
             loaded, zero = True, 0

@@ -599,6 +599,17 @@ def set_bed_clear(db_path: str, name: str, clear: bool = True) -> None:
     with closing(_conn(db_path)) as conn:
         conn.execute("UPDATE printers SET bed_clear = ? WHERE name = ?", (int(clear), name))
         conn.commit()
+    if clear:
+        # A print that ended in an error leaves print_stats at 'error', which isn't a free state, so
+        # the farm never used the printer again (kobra3-168, 2026-10-27). Clearing the bed clears it.
+        p = printers.find(db_path, name)
+        try:
+            st = printers.moonraker(p["host"], "/printer/objects/query?print_stats=state&webhooks=state",
+                                    timeout=4).get("status", {})
+            if st.get("print_stats", {}).get("state") == "error" and st.get("webhooks", {}).get("state") == "ready":
+                printers.gcode(p["host"], "SDCARD_RESET_FILE")
+        except Exception:                                           # noqa: BLE001
+            logger.warning("print farm: couldn't clear %s's last print error", name, exc_info=True)
 
 
 def set_material(db_path: str, name: str, material: str) -> str:

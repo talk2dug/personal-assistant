@@ -410,7 +410,9 @@ def oriented_source(src: str) -> tuple[str, dict]:
 # 2.9.6's --merge crashes (0xC0000005), and without it several inputs slice to the same file in turn.
 
 PLATE_GAP = 12        # mm between parts: a 5 mm brim each side and room to spare
-PLATE_MARGIN = 8      # mm kept clear round the bed's edge
+# mm kept clear round the bed's edge, outside the brim. 8 put kobra3-164's 12-part plate from X 5 to
+# X 250 with its brims; the head ran out of room near the ends and the plate shifted (2026-10-27).
+PLATE_MARGIN = 20
 
 
 def laid(src: str, orient: str) -> tuple[str, dict | None]:
@@ -469,7 +471,7 @@ def plan_plates(srcs: list[str], orient: str, bed: tuple[float, float]) -> list[
 def build_plate(srcs: list[str], orient: str, bed: tuple[float, float]) -> str:
     """One model file holding every part, each on its face, packed with room for brims."""
     stats = [(s, os.stat(s).st_size, os.stat(s).st_mtime) for s in srcs]
-    key = hashlib.sha256(json.dumps([stats, orient, list(bed), PLATE_GAP, "plate-v1"]).encode()).hexdigest()[:12]
+    key = hashlib.sha256(json.dumps([stats, orient, list(bed), PLATE_GAP, PLATE_MARGIN, "plate-v1"]).encode()).hexdigest()[:12]
     out = os.path.join(OUT_DIR, f"plate_{key}.stl")
     if os.path.exists(out):
         return out

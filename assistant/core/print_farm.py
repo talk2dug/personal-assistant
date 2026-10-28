@@ -1069,6 +1069,11 @@ def on_print_end(db_path: str, printer: dict, outcome: str) -> str:
     and say what's next. Returns extra words for the end-of-print message."""
     job_id = printer.get("job_id")
     if not job_id:
+        # Started from the printer's own screen: no job to close, but the part is on the bed all the same.
+        # 2026-10-27 kobra3-166's cancelled reprint left bed_clear=1 and the farm nearly printed over it.
+        with closing(_conn(db_path)) as conn:
+            conn.execute("UPDATE printers SET bed_clear = 0 WHERE name = ?", (printer["name"],))
+            conn.commit()
         return ""
     status = {"finished": "done", "cancelled": "cancelled"}.get(outcome, "failed")
     _update_job(db_path, job_id, status=status, finished_at=_now(), step=None)

@@ -1005,7 +1005,12 @@ def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) 
                     # Once, and only as a nudge (Z_ADJUST): an absolute SET_GCODE_OFFSET Z=0 sent with every load
                     # wiped Anycubic's own automatic Z offset, and 164, 166 and 168 all laid their first layers
                     # too high (2026-10-27 22:12-22:16). Nothing is sent for a printer without an offset.
-                    printers.gcode(host, f"SET_GCODE_OFFSET Z_ADJUST={float(z_offset):.3f} MOVE=1")
+                    # Only the difference to what's already set: an offset survives from one print to the next,
+                    # and a plain -0.1 nudge put 164 at -0.2 (2026-10-27 22:25).
+                    now = printers.moonraker(host, "/printer/objects/query?gcode_move=homing_origin").get(
+                        "status", {}).get("gcode_move", {}).get("homing_origin", [0, 0, 0])[2]
+                    if abs(float(z_offset) - now) > 0.001:
+                        printers.gcode(host, f"SET_GCODE_OFFSET Z_ADJUST={float(z_offset) - now:.3f} MOVE=1")
                 logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f)%s", name, gz, adj,
                             f", Z offset nudged {float(z_offset):+.2f}" if not loaded and z_offset else "")
             except Exception:                                       # noqa: BLE001

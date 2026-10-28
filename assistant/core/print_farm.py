@@ -23,10 +23,10 @@ SLICING is PrusaSlicer 2.9 (C:\\Tools\\PrusaSlicer) with print-station's Kobra p
 tuning (what print_watch's adjustments settled on in prints that finished) is applied as
 temperature / flow offsets at slice time, so a printer that strings PETG at 240 gets 235 next time.
 
-PREP happens through Moonraker, not the gcode, because the Kobra firmware ignores
-BED_MESH_CALIBRATE inside gcode files. It is exactly what print-station's runBedLeveling did:
-G28 and BED_MESH_CALIBRATE in ONE script (Anycubic's leviQ3 macro heats, wipes, probes and
-saves by itself), then wait until the printer is idle, then start. Never ADAPTIVE=1 -- it silently fails.
+LEVELLING is the firmware's, at print start: Rinkhals sends the start through Anycubic's MQTT with
+task_settings.auto_leveling from its "Auto leveling when starting prints" setting, and only that
+probes (BED_MESH_CALIBRATE through the API saves without probing -- 2026-10-28). check_levelled
+reads the start back from moonraker.log and cancels a start that won't level.
 """
 from __future__ import annotations
 
@@ -921,33 +921,26 @@ def _alive(host: str, after: str) -> None:
 
 
 def prepare(host: str) -> None:
-    """Home and level through the API, as print-station did (printer-service.js runBedLeveling).
+    """Levelling is the FIRMWARE's job at print start, not Jarvis's: only check Klipper is alive.
 
-    2026-10-27: Jarvis had grown its own sequence -- heat, G28, WIPE_NOZZLE, wait for the bed,
-    BED_MESH_CALIBRATE, each sent separately. On kobra3-168 homing then didn't reach the end stops,
-    two levellings minutes apart disagreed by 2 mm and the second missed the bed entirely. Jack:
-    "this was already solved [in print-station]". Its prep was only this.
-
-    2026-10-28: but in ONE script Anycubic's macro doesn't expand -- it sometimes probed and never
-    saved, so the start gcode's BED_MESH_PROFILE LOAD=default put the old map back. Sent on its own
-    it runs leviQ3 in full and saves, yet often doesn't probe at all (rockchip: 1 real probe in 5
-    runs, map identical to 3 decimals). So the two go separately, and a map that didn't change
-    stops the job instead of printing on an old one."""
+    2026-10-28 at the office: BED_MESH_CALIBRATE through the API -- alone, after G28, in one script
+    with it (print-station's runBedLeveling), after BED_MESH_CLEAR or SDCARD_RESET_FILE -- heated,
+    wiped, saved and reported success without probing (rockchip: 5 runs, map identical to 3 decimals;
+    home printers the same after their first run). The touchscreen's levelling probed at once. What
+    probes is Anycubic's own levelling, which a print start runs when its task_settings.auto_leveling
+    is 1 -- see check_levelled. Every farm start on 10-27 went out with auto_leveling 0."""
     _alive(host, "uploading")
-    before = _probed(host)
-    printers.gcode(host, "G28", timeout=240)
-    _alive(host, "homing")
-    printers.gcode(host, "BED_MESH_CALIBRATE", timeout=1200)
-    _wait_idle(host, 1200)
-    _alive(host, "levelling")
-    after = _probed(host)
-    if not after or (before and len(before) == len(after) and max(abs(a - b) for a, b in zip(before, after)) < 0.001):
-        raise RuntimeError("levelling didn't probe the bed -- the map is unchanged, so it would print on an old one")
-    if _homed(host) != "xyz":
-        # job 45 (2026-10-27) started unhomed after levelling and died "Must home axis first"
-        logger.warning("print farm: %s lost its homing in levelling -- homing again", host)
-        printers.gcode(host, "G28", timeout=240)
-        _alive(host, "homing after levelling")
+
+
+def check_levelled(host: str, before: tuple[str, dict] | None) -> None:
+    """Raise unless the start just made went out through Anycubic's print start with auto_leveling on.
+    `before` is printers.last_start_settings from just before starting."""
+    after = printers.last_start_settings(host)
+    if after is None or (before is not None and after[0] == before[0]):
+        raise RuntimeError("the print didn't start through Anycubic's own start, so the bed won't be levelled")
+    if str(after[1].get("auto_leveling")) != "1":
+        raise RuntimeError("the printer won't level first -- turn on Rinkhals' \"Auto leveling when starting "
+                           "prints\" (Apps > Moonraker on the touchscreen)")
 
 
 def _wait_idle(host: str, timeout: float) -> None:
@@ -1096,7 +1089,13 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         prepare(printer["host"])
         step = "starting"
         _update_job(db_path, job_id, step="starting")
+        before = printers.last_start_settings(printer["host"])
         printers.act(printer["host"], "start", remote)
+        try:
+            check_levelled(printer["host"], before)
+        except Exception:
+            printers.act(printer["host"], "cancel")              # never print on an old bed map
+            raise
         start_hold(printer["host"], printer["name"], printer.get("z_offset") or 0.0)
         printed = True
         _update_job(db_path, job_id, status="printing", step=None, started_at=_now())

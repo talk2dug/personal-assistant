@@ -230,6 +230,24 @@ def _start(host: str, filename: str) -> dict:
     return {"ok": True, "action": "start", "file": filename, "note": "started through SDCARD_PRINT_BEGIN"}
 
 
+def last_start_settings(host: str) -> tuple[str, dict] | None:
+    """(log line, task_settings) of the last print Rinkhals started through Anycubic's MQTT, from the
+    tail of moonraker.log. task_settings.auto_leveling is what makes the firmware probe the bed --
+    it comes from Rinkhals' "Auto leveling when starting prints" (Moonraker app setting, off by default)."""
+    import json
+    r = _http("GET", f"http://{host}:{MOONRAKER_PORT}/server/files/logs/moonraker.log",
+              headers={"Range": "bytes=-200000"}, timeout=30)
+    r.raise_for_status()
+    for line in reversed(r.text.splitlines()):
+        if "[Kobra] print data :" in line:
+            try:
+                data = json.loads(line.split("[Kobra] print data :", 1)[1])
+            except ValueError:
+                return line, {}
+            return line, data.get("task_settings") or {}
+    return None
+
+
 def act(host: str, action: str, filename: str | None = None) -> dict:
     if action not in ACTIONS:
         raise ValueError(f"action must be one of {sorted(ACTIONS)}")

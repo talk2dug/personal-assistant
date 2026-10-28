@@ -347,6 +347,9 @@ def test_a_job_runs_slice_upload_level_start(path, farm, monkeypatch):
     monkeypatch.setattr(printers, "upload", lambda p, g: steps.append("upload") or "bracket.gcode")
     monkeypatch.setattr(print_farm, "prepare", lambda host: steps.append("prepare"))
     monkeypatch.setattr(printers, "act", lambda host, a, f=None: steps.append((a, f)) or {"ok": True})
+    monkeypatch.setattr(print_farm, "start_hold", lambda *a: False)
+    starts = iter([("old", {"auto_leveling": 0}), ("new", {"auto_leveling": 1})])
+    monkeypatch.setattr(printers, "last_start_settings", lambda host: next(starts))
     said = []
     started = print_farm.dispatch(path, lambda t, b, p: said.append(b), run_async=False)
     assert started and steps == [("slice", "rapid_petg"), "upload", "prepare", ("start", "bracket.gcode")]
@@ -517,24 +520,43 @@ def test_queued_job_settings_and_defaults(tmp_path):
     assert j["quality"] == "fine" and pf.effective_settings(dbp, j, "petg")["adhesion"] == "raft"
 
 
-def _prep(monkeypatch, maps):
-    sent = []
-    maps = iter(maps)
-    monkeypatch.setattr(print_farm.printers, "gcode", lambda host, script, timeout=30: sent.append(script))
-    monkeypatch.setattr(print_farm, "_alive", lambda host, after: None)
-    monkeypatch.setattr(print_farm, "_wait_idle", lambda host, timeout: None)
-    monkeypatch.setattr(print_farm, "_homed", lambda host: "xyz")
-    monkeypatch.setattr(print_farm, "_probed", lambda host: next(maps))
-    return sent
+
+def _starts(monkeypatch, before, after):
+    seq = iter([before, after])
+    monkeypatch.setattr(printers, "last_start_settings", lambda host: next(seq))
 
 
-def test_prepare_homes_and_levels_as_separate_commands(monkeypatch):
-    sent = _prep(monkeypatch, [[0.1, 0.2], [0.15, 0.22]])
-    print_farm.prepare("h")
-    assert sent == ["G28", "BED_MESH_CALIBRATE"]       # in one script Anycubic's macro never saved
+def test_a_start_that_levels_passes(monkeypatch):
+    _starts(monkeypatch, ("a", {"auto_leveling": 0}), ("b", {"auto_leveling": 1}))
+    before = printers.last_start_settings("h")
+    print_farm.check_levelled("h", before)
 
 
-def test_prepare_refuses_a_levelling_that_did_not_probe(monkeypatch):
-    _prep(monkeypatch, [[0.1, 0.2], [0.1, 0.2]])
-    with pytest.raises(RuntimeError, match="didn't probe"):
-        print_farm.prepare("h")
+def test_a_start_with_auto_leveling_off_is_refused(monkeypatch):
+    _starts(monkeypatch, ("a", {}), ("b", {"auto_leveling": 0}))
+    with pytest.raises(RuntimeError, match="Auto leveling when starting"):
+        print_farm.check_levelled("h", printers.last_start_settings("h"))
+
+
+def test_a_start_that_skipped_anycubic_is_refused(monkeypatch):
+    # SDCARD_PRINT_BEGIN fallback: no new MQTT start in the log, so the firmware never levels
+    _starts(monkeypatch, ("a", {"auto_leveling": 1}), ("a", {"auto_leveling": 1}))
+    with pytest.raises(RuntimeError, match="won't be levelled"):
+        print_farm.check_levelled("h", printers.last_start_settings("h"))
+
+
+def test_a_start_that_wont_level_is_cancelled(path, farm, monkeypatch):
+    stl, _ = farm
+    print_farm.set_material(path, "kobra3-166", "petg")
+    print_farm.set_bed_clear(path, "kobra3-166")
+    job = print_farm.add_job(path, stl)
+    monkeypatch.setattr(print_farm, "slice_job", lambda db, j, p, m: {"gcode": stl, "est_min": 1, "filament_g": 1})
+    monkeypatch.setattr(printers, "upload", lambda p, g: "x.gcode")
+    monkeypatch.setattr(print_farm, "prepare", lambda host: None)
+    monkeypatch.setattr(printers, "gcode", lambda host, script, timeout=30: None)
+    acts = []
+    monkeypatch.setattr(printers, "act", lambda host, a, f=None: acts.append(a) or {"ok": True})
+    _starts(monkeypatch, ("a", {}), ("b", {"auto_leveling": 0}))
+    print_farm.dispatch(path, None, run_async=False)
+    assert acts == ["start", "cancel"] and print_farm.get_job(path, job["id"])["status"] == "failed"
+    assert printers.find(path, "kobra3-166")["bed_clear"], "nothing printed, so the bed is still clear"

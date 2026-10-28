@@ -921,6 +921,23 @@ def prepare(host: str, bed_temp: int) -> None:
             _alive(host, "re-homing")
         printers.gcode(host, script, timeout=timeout)
         _alive(host, script.split()[0])
+    # Anycubic's levelling ends in SAVE_CONFIG, which restarts Klipper and forgets the homing:
+    # kobra3-168's first-layer test (job 45, 2026-10-27) levelled for 19 min, then died on its first
+    # move with "Must home axis first". Wait for Klipper to come back, then home again.
+    import time
+    deadline = time.time() + 90
+    while True:
+        try:
+            homed = _homed(host)
+            break
+        except Exception:                                           # noqa: BLE001
+            if time.time() > deadline:
+                raise
+            time.sleep(3)
+    if homed != "xyz":
+        logger.warning("print farm: %s lost its homing in levelling -- homing again", host)
+        printers.gcode(host, "G28", timeout=240)
+        _alive(host, "homing after levelling")
 
 
 def _homed(host: str) -> str:

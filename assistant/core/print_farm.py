@@ -928,10 +928,10 @@ def _homed(host: str) -> str:
         .get("toolhead", {}).get("homed_axes") or ""
 
 
-def _mesh_adjust(host: str) -> tuple[str, float, float]:
+def _mesh_adjust(host: str, timeout: float = printers.TIMEOUT) -> tuple[str, float, float]:
     """(print state, gcode Z, how far the bed mesh is moving the nozzle right now)."""
     st = printers.moonraker(host, "/printer/objects/query?print_stats=state&gcode_move=gcode_position"
-                                  "&toolhead=position").get("status", {})
+                                  "&toolhead=position", timeout=timeout).get("status", {})
     gz = st["gcode_move"]["gcode_position"][2]
     return st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz
 
@@ -972,6 +972,45 @@ def hold_mesh(host: str, name: str, minutes: float = 20) -> None:
     logger.warning("print farm: %s -- gave up holding the bed mesh after %.0f min", name, minutes)
 
 
+_holding: set[str] = set()
+_holding_lock = threading.Lock()
+
+
+def start_hold(host: str, name: str) -> bool:
+    """hold_mesh in the background, once per printer at a time."""
+    with _holding_lock:
+        if host in _holding:
+            return False
+        _holding.add(host)
+
+    def run():
+        try:
+            hold_mesh(host, name)
+        finally:
+            with _holding_lock:
+                _holding.discard(host)
+    threading.Thread(target=run, daemon=True, name=f"print-mesh-{name}").start()
+    return True
+
+
+def guard_meshes(db_path: str) -> list[str]:
+    """Every few seconds: any printer on its first layer gets the bed mesh held on, however the print
+    was started. 2026-10-27 kobra3-166 re-printed a file from its own screen, so the farm's hold never ran,
+    and its first layer went down up to 1 mm high at the back of a bed that sags 1 mm there -- adhesion
+    failed on clean, glued plates."""
+    started = []
+    for p in printers.all_printers(db_path):
+        if not p.get("online") or p["host"] in _holding:
+            continue
+        try:
+            state, gz, _ = _mesh_adjust(p["host"], timeout=2)
+        except Exception:                                           # noqa: BLE001
+            continue
+        if state == "printing" and gz <= 1.0 and start_hold(p["host"], p["name"]):
+            started.append(p["name"])
+    return started
+
+
 def run_job(db_path: str, job_id: int, say=None) -> None:
     job = get_job(db_path, job_id)
     printer = printers.find(db_path, job["printer"]) if job else None
@@ -995,8 +1034,7 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         step = "starting"
         _update_job(db_path, job_id, step="starting")
         printers.act(printer["host"], "start", remote)
-        threading.Thread(target=hold_mesh, args=(printer["host"], printer["name"]), daemon=True,
-                         name=f"print-mesh-{job_id}").start()
+        start_hold(printer["host"], printer["name"])
         printed = True
         _update_job(db_path, job_id, status="printing", step=None, started_at=_now())
         with closing(_conn(db_path)) as conn:

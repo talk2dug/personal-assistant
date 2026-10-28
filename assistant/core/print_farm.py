@@ -61,7 +61,14 @@ JOB_STATES = ("queued", "preparing", "printing", "done", "failed", "cancelled")
 # print-station slicer-service.js: a Kobra with a "rapid" filament runs at these (mm/s)
 FAST = {"perimeter-speed": 200, "external-perimeter-speed": 150, "infill-speed": 300,
         "travel-speed": 500, "solid-infill-speed": 250, "top-solid-infill-speed": 150,
-        "first-layer-speed": 50}
+        "first-layer-speed": 30}
+# Acceleration caps (mm/s^2) written into every Kobra file as M204. Without them the slicer wrote
+# none and Klipper ran everything at its 20,000 max: the head jerked and shook the frame on every
+# short move (kobra3-166, 2026-10-27). These keep most of the Rapid speed without the shaking.
+ACCEL = {"default-acceleration": 4000, "external-perimeter-acceleration": 2500,
+         "perimeter-acceleration": 3500, "infill-acceleration": 6000, "solid-infill-acceleration": 5000,
+         "top-solid-infill-acceleration": 3000, "bridge-acceleration": 2000, "first-layer-acceleration": 800,
+         "travel-acceleration": 7000}
 
 PREP_NOZZLE = 120        # warm enough to wipe, cool enough not to ooze while probing
 
@@ -157,6 +164,8 @@ def slice_args(src: str, printer_profile: str, material: str, quality: str, copi
     if material.startswith("rapid_"):
         for k, v in FAST.items():
             args += [f"--{k}", str(v)]
+    for k, v in ACCEL.items():
+        args += [f"--{k}", str(v)]
     if tune.get("nozzle_offset"):
         off = int(tune["nozzle_offset"])
         args += ["--temperature", str(int(fil["temperature"]) + off),

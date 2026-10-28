@@ -24,6 +24,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timezone
 
+import cv2
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 TAILSCALE = r"C:\Program Files\Tailscale\tailscale.exe"
@@ -60,7 +63,9 @@ def _now() -> str:
 
 
 # print_farm.py's columns: the filament loaded, whether he has said the bed is clear, the job on it
-FARM_COLUMNS = {"material": "TEXT", "bed_clear": "INTEGER NOT NULL DEFAULT 0", "job_id": "INTEGER"}
+FARM_COLUMNS = {"material": "TEXT", "bed_clear": "INTEGER NOT NULL DEFAULT 0", "job_id": "INTEGER",
+                # how far to turn its camera picture, degrees clockwise (168's is mounted on its side)
+                "cam_rotate": "INTEGER NOT NULL DEFAULT 0"}
 
 
 def _conn(db_path: str) -> sqlite3.Connection:
@@ -251,8 +256,32 @@ def snapshot(printer: dict) -> bytes | None:
     except Exception:                                               # noqa: BLE001
         return None
     if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
-        return r.content
+        return rotated(r.content, printer.get("cam_rotate") or 0)
     return None
+
+
+def rotated(jpeg: bytes, degrees: int) -> bytes:
+    """A camera JPEG turned the way the camera is mounted (degrees clockwise: 0, 90, 180, 270)."""
+    turn = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}.get(int(degrees) % 360)
+    if turn is None:
+        return jpeg
+    img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return jpeg
+    ok, buf = cv2.imencode(".jpg", cv2.rotate(img, turn), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return buf.tobytes() if ok else jpeg
+
+
+# ffmpeg -vf for the same turn, for the live stream (routes/cameras.py)
+STREAM_TURN = {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+
+
+def set_cam_rotate(db_path: str, name: str, degrees: int) -> None:
+    if int(degrees) % 360 not in (0, 90, 180, 270):
+        raise ValueError("turn the camera by 0, 90, 180 or 270 degrees")
+    with closing(_conn(db_path)) as conn:
+        conn.execute("UPDATE printers SET cam_rotate = ? WHERE name = ?", (int(degrees) % 360, name))
+        conn.commit()
 
 
 CAMERA_PREFIX = "printer-"

@@ -65,7 +65,9 @@ def _now() -> str:
 # print_farm.py's columns: the filament loaded, whether he has said the bed is clear, the job on it
 FARM_COLUMNS = {"material": "TEXT", "bed_clear": "INTEGER NOT NULL DEFAULT 0", "job_id": "INTEGER",
                 # how far to turn its camera picture, degrees clockwise (168's is mounted on its side)
-                "cam_rotate": "INTEGER NOT NULL DEFAULT 0"}
+                "cam_rotate": "INTEGER NOT NULL DEFAULT 0",
+                # first-layer Z offset in mm (negative = nozzle closer), applied by print_farm.hold_mesh
+                "z_offset": "REAL NOT NULL DEFAULT 0"}
 
 
 def _conn(db_path: str) -> sqlite3.Connection:
@@ -274,6 +276,14 @@ def rotated(jpeg: bytes, degrees: int) -> bytes:
 
 # ffmpeg -vf for the same turn, for the live stream (routes/cameras.py)
 STREAM_TURN = {90: "transpose=1", 180: "hflip,vflip", 270: "transpose=2"}
+
+
+def set_z_offset(db_path: str, name: str, mm: float) -> None:
+    if not -1.0 <= float(mm) <= 1.0:
+        raise ValueError("a first-layer Z offset is within +-1 mm")
+    with closing(_conn(db_path)) as conn:
+        conn.execute("UPDATE printers SET z_offset = ? WHERE name = ?", (round(float(mm), 3), name))
+        conn.commit()
 
 
 def set_cam_rotate(db_path: str, name: str, degrees: int) -> None:

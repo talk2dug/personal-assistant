@@ -962,13 +962,14 @@ def _homed(host: str) -> str:
 
 def _mesh_adjust(host: str, timeout: float = printers.TIMEOUT) -> tuple[str, float, float]:
     """(print state, gcode Z, how far the bed mesh is moving the nozzle right now)."""
-    st = printers.moonraker(host, "/printer/objects/query?print_stats=state&gcode_move=gcode_position"
+    st = printers.moonraker(host, "/printer/objects/query?print_stats=state&gcode_move=gcode_position,homing_origin"
                                   "&toolhead=position", timeout=timeout).get("status", {})
     gz = st["gcode_move"]["gcode_position"][2]
-    return st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz
+    # the printer's own Z offset (z_offset below) isn't the mesh, so it's taken out
+    return st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz - st["gcode_move"]["homing_origin"][2]
 
 
-def hold_mesh(host: str, name: str, minutes: float = 20) -> None:
+def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) -> None:
     """Keep the full bed mesh on through the first layer.
 
     kobra-1, 2026-10-27: a print started through Rinkhals/Anycubic's print task runs with mesh
@@ -976,7 +977,10 @@ def hold_mesh(host: str, name: str, minutes: float = 20) -> None:
     BED_MESH_PROFILE LOAD=default inside the gcode file didn't stick. The same command sent through the
     API once the print was running turned it on at once (-0.27..-0.49 mm on the low side). So: once it's
     printing low down, load it; if the correction then reads exactly zero three times running, load it
-    again. Done when the first layer is behind it."""
+    again. Done when the first layer is behind it.
+
+    z_offset is the printer's own first-layer offset (printers.z_offset; kobra3-164 needed -0.1 mm on
+    2026-10-27). It's set with every load, because Anycubic's levelling and print start reset it."""
     import time
     deadline, loaded, zero = time.time() + minutes * 60, False, 0
     while time.time() < deadline:
@@ -996,8 +1000,9 @@ def hold_mesh(host: str, name: str, minutes: float = 20) -> None:
         zero = zero + 1 if abs(adj) < 0.0005 else 0
         if not loaded or zero >= 3:
             try:
-                printers.gcode(host, "BED_MESH_PROFILE LOAD=default")
-                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f)", name, gz, adj)
+                printers.gcode(host, f"BED_MESH_PROFILE LOAD=default\nSET_GCODE_OFFSET Z={float(z_offset):.3f} MOVE=1")
+                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f), Z offset %+.2f",
+                            name, gz, adj, float(z_offset))
             except Exception:                                       # noqa: BLE001
                 logger.exception("print farm: %s -- couldn't load the bed mesh", name)
             loaded, zero = True, 0
@@ -1008,7 +1013,7 @@ _holding: set[str] = set()
 _holding_lock = threading.Lock()
 
 
-def start_hold(host: str, name: str) -> bool:
+def start_hold(host: str, name: str, z_offset: float = 0.0) -> bool:
     """hold_mesh in the background, once per printer at a time."""
     with _holding_lock:
         if host in _holding:
@@ -1017,7 +1022,7 @@ def start_hold(host: str, name: str) -> bool:
 
     def run():
         try:
-            hold_mesh(host, name)
+            hold_mesh(host, name, z_offset=z_offset)
         finally:
             with _holding_lock:
                 _holding.discard(host)
@@ -1038,7 +1043,7 @@ def guard_meshes(db_path: str) -> list[str]:
             state, gz, _ = _mesh_adjust(p["host"], timeout=2)
         except Exception:                                           # noqa: BLE001
             continue
-        if state == "printing" and gz <= 1.0 and start_hold(p["host"], p["name"]):
+        if state == "printing" and gz <= 1.0 and start_hold(p["host"], p["name"], p.get("z_offset") or 0.0):
             started.append(p["name"])
     return started
 
@@ -1064,7 +1069,7 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         step = "starting"
         _update_job(db_path, job_id, step="starting")
         printers.act(printer["host"], "start", remote)
-        start_hold(printer["host"], printer["name"])
+        start_hold(printer["host"], printer["name"], printer.get("z_offset") or 0.0)
         printed = True
         _update_job(db_path, job_id, status="printing", step=None, started_at=_now())
         with closing(_conn(db_path)) as conn:

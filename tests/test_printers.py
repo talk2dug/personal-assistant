@@ -515,3 +515,26 @@ def test_queued_job_settings_and_defaults(tmp_path):
     pf.set_job_settings(dbp, [job["id"]], {"adhesion": "raft"}, quality="fine")
     j = pf.get_job(dbp, job["id"])
     assert j["quality"] == "fine" and pf.effective_settings(dbp, j, "petg")["adhesion"] == "raft"
+
+
+def _prep(monkeypatch, maps):
+    sent = []
+    maps = iter(maps)
+    monkeypatch.setattr(print_farm.printers, "gcode", lambda host, script, timeout=30: sent.append(script))
+    monkeypatch.setattr(print_farm, "_alive", lambda host, after: None)
+    monkeypatch.setattr(print_farm, "_wait_idle", lambda host, timeout: None)
+    monkeypatch.setattr(print_farm, "_homed", lambda host: "xyz")
+    monkeypatch.setattr(print_farm, "_probed", lambda host: next(maps))
+    return sent
+
+
+def test_prepare_homes_and_levels_as_separate_commands(monkeypatch):
+    sent = _prep(monkeypatch, [[0.1, 0.2], [0.15, 0.22]])
+    print_farm.prepare("h")
+    assert sent == ["G28", "BED_MESH_CALIBRATE"]       # in one script Anycubic's macro never saved
+
+
+def test_prepare_refuses_a_levelling_that_did_not_probe(monkeypatch):
+    _prep(monkeypatch, [[0.1, 0.2], [0.1, 0.2]])
+    with pytest.raises(RuntimeError, match="didn't probe"):
+        print_farm.prepare("h")

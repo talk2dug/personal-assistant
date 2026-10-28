@@ -926,11 +926,23 @@ def prepare(host: str) -> None:
     2026-10-27: Jarvis had grown its own sequence -- heat, G28, WIPE_NOZZLE, wait for the bed,
     BED_MESH_CALIBRATE, each sent separately. On kobra3-168 homing then didn't reach the end stops,
     two levellings minutes apart disagreed by 2 mm and the second missed the bed entirely. Jack:
-    "this was already solved [in print-station]". Its prep was only this."""
+    "this was already solved [in print-station]". Its prep was only this.
+
+    2026-10-28: but in ONE script Anycubic's macro doesn't expand -- it sometimes probed and never
+    saved, so the start gcode's BED_MESH_PROFILE LOAD=default put the old map back. Sent on its own
+    it runs leviQ3 in full and saves, yet often doesn't probe at all (rockchip: 1 real probe in 5
+    runs, map identical to 3 decimals). So the two go separately, and a map that didn't change
+    stops the job instead of printing on an old one."""
     _alive(host, "uploading")
-    printers.gcode(host, "G28\nBED_MESH_CALIBRATE", timeout=900)
-    _wait_idle(host, 900)
+    before = _probed(host)
+    printers.gcode(host, "G28", timeout=240)
+    _alive(host, "homing")
+    printers.gcode(host, "BED_MESH_CALIBRATE", timeout=1200)
+    _wait_idle(host, 1200)
     _alive(host, "levelling")
+    after = _probed(host)
+    if not after or (before and len(before) == len(after) and max(abs(a - b) for a, b in zip(before, after)) < 0.001):
+        raise RuntimeError("levelling didn't probe the bed -- the map is unchanged, so it would print on an old one")
     if _homed(host) != "xyz":
         # job 45 (2026-10-27) started unhomed after levelling and died "Must home axis first"
         logger.warning("print farm: %s lost its homing in levelling -- homing again", host)
@@ -953,6 +965,12 @@ def _wait_idle(host: str, timeout: float) -> None:
             pass                                                    # Klipper restarting after SAVE_CONFIG
         time.sleep(3)
     raise RuntimeError(f"levelling didn't finish within {timeout / 60:.0f} min")
+
+
+def _probed(host: str) -> list[float]:
+    """The live mesh's probed points, flattened (empty if none)."""
+    bm = printers.moonraker(host, "/printer/objects/query?bed_mesh=probed_matrix").get("status", {}).get("bed_mesh", {})
+    return [v for row in (bm.get("probed_matrix") or []) for v in row]
 
 
 def _homed(host: str) -> str:

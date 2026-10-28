@@ -560,3 +560,16 @@ def test_a_start_that_wont_level_is_cancelled(path, farm, monkeypatch):
     print_farm.dispatch(path, None, run_async=False)
     assert acts == ["start", "cancel"] and print_farm.get_job(path, job["id"])["status"] == "failed"
     assert printers.find(path, "kobra3-166")["bed_clear"], "nothing printed, so the bed is still clear"
+
+
+def test_an_old_print_ending_doesnt_close_the_job_being_prepared(path, farm):
+    stl, _ = farm
+    print_farm.set_bed_clear(path, "kobra3-166")
+    job = print_farm.add_job(path, stl)
+    print_farm._update_job(path, job["id"], status="preparing", step="uploading")
+    with closing(printers._conn(path)) as conn:
+        conn.execute("UPDATE printers SET job_id = ? WHERE name = 'kobra3-166'", (job["id"],))
+        conn.commit()
+    print_farm.on_print_end(path, printers.find(path, "kobra3-166"), "cancelled")
+    assert print_farm.get_job(path, job["id"])["status"] == "preparing"
+    assert printers.find(path, "kobra3-166")["job_id"] == job["id"]

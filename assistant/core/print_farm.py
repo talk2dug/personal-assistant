@@ -1137,6 +1137,11 @@ def on_print_end(db_path: str, printer: dict, outcome: str) -> str:
             conn.execute("UPDATE printers SET bed_clear = 0 WHERE name = ?", (printer["name"],))
             conn.commit()
         return ""
+    job = get_job(db_path, job_id)
+    if job and job["status"] != "printing":
+        # the print that ended isn't this job's: the job was handed this (cleared) printer before the
+        # watcher noticed the old print end. 2026-10-28 job 57 was closed as rockchip's cancelled test.
+        return ""
     status = {"finished": "done", "cancelled": "cancelled"}.get(outcome, "failed")
     _update_job(db_path, job_id, status=status, finished_at=_now(), step=None)
     with closing(_conn(db_path)) as conn:

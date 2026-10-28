@@ -345,11 +345,11 @@ def test_a_job_runs_slice_upload_level_start(path, farm, monkeypatch):
     monkeypatch.setattr(print_farm, "slice_job", lambda db, j, p, m: steps.append(("slice", m)) or
                         {"gcode": stl, "est_min": 95, "filament_g": 40.0})
     monkeypatch.setattr(printers, "upload", lambda p, g: steps.append("upload") or "bracket.gcode")
-    monkeypatch.setattr(print_farm, "prepare", lambda host, bed: steps.append(("prepare", bed)))
+    monkeypatch.setattr(print_farm, "prepare", lambda host: steps.append("prepare"))
     monkeypatch.setattr(printers, "act", lambda host, a, f=None: steps.append((a, f)) or {"ok": True})
     said = []
     started = print_farm.dispatch(path, lambda t, b, p: said.append(b), run_async=False)
-    assert started and steps == [("slice", "rapid_petg"), "upload", ("prepare", 85), ("start", "bracket.gcode")]
+    assert started and steps == [("slice", "rapid_petg"), "upload", "prepare", ("start", "bracket.gcode")]
     j = print_farm.get_job(path, job["id"])
     assert j["status"] == "printing" and j["est_min"] == 95
     p = printers.find(path, "kobra3-166")
@@ -367,7 +367,7 @@ def test_a_failed_prep_gives_the_bed_back_and_cools_the_printer(path, farm, monk
     sent = []
     monkeypatch.setattr(printers, "gcode", lambda host, script, timeout=30: sent.append(script))
 
-    def boom(host, bed):
+    def boom(host):
         raise RuntimeError("probe failed")
     monkeypatch.setattr(print_farm, "prepare", boom)
     print_farm.dispatch(path, None, run_async=False)

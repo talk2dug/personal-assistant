@@ -24,9 +24,9 @@ tuning (what print_watch's adjustments settled on in prints that finished) is ap
 temperature / flow offsets at slice time, so a printer that strings PETG at 240 gets 235 next time.
 
 PREP happens through Moonraker, not the gcode, because the Kobra firmware ignores
-BED_MESH_CALIBRATE / WIPE_NOZZLE inside gcode files (print-station's finding): bed to
-temperature, nozzle to 120 C (PETG oozes if probed hot), G28, WIPE_NOZZLE, wait for the bed,
-BED_MESH_CALIBRATE (never ADAPTIVE=1 -- it silently fails), then start.
+BED_MESH_CALIBRATE inside gcode files. It is exactly what print-station's runBedLeveling did:
+G28 and BED_MESH_CALIBRATE in ONE script (Anycubic's leviQ3 macro heats, wipes, probes and
+saves by itself), then wait until the printer is idle, then start. Never ADAPTIVE=1 -- it silently fails.
 """
 from __future__ import annotations
 
@@ -70,7 +70,6 @@ ACCEL = {"default-acceleration": 4000, "external-perimeter-acceleration": 2500,
          "top-solid-infill-acceleration": 3000, "bridge-acceleration": 2000, "first-layer-acceleration": 800,
          "travel-acceleration": 7000}
 
-PREP_NOZZLE = 120        # warm enough to wipe, cool enough not to ooze while probing
 
 TABLES = """
 CREATE TABLE IF NOT EXISTS print_jobs (
@@ -919,36 +918,39 @@ def _alive(host: str, after: str) -> None:
                            "(a firmware restart doesn't clear this)")
 
 
-def prepare(host: str, bed_temp: int) -> None:
-    """Heat, home, wipe, level -- through the API (the firmware skips these inside gcode)."""
+def prepare(host: str) -> None:
+    """Home and level through the API, as print-station did (printer-service.js runBedLeveling).
+
+    2026-10-27: Jarvis had grown its own sequence -- heat, G28, WIPE_NOZZLE, wait for the bed,
+    BED_MESH_CALIBRATE, each sent separately. On kobra3-168 homing then didn't reach the end stops,
+    two levellings minutes apart disagreed by 2 mm and the second missed the bed entirely. Jack:
+    "this was already solved [in print-station]". Its prep was only this."""
     _alive(host, "uploading")
-    for script, timeout in ((f"M140 S{bed_temp}\nM104 S{PREP_NOZZLE}", 30), ("G28", 240), ("WIPE_NOZZLE", 240),
-                            (f"M190 S{bed_temp}", 900), ("BED_MESH_CALIBRATE", 900)):
-        if script == "BED_MESH_CALIBRATE" and _homed(host) != "xyz":
-            # kobra-1 (job 23, 2026-10-27) lost its homing during the bed wait and Rinkhals' levelling
-            # script refused "Must home axis first"; it didn't happen again by hand, so just re-home.
-            logger.warning("print farm: %s lost its homing before levelling -- homing again", host)
-            printers.gcode(host, "G28", timeout=240)
-            _alive(host, "re-homing")
-        printers.gcode(host, script, timeout=timeout)
-        _alive(host, script.split()[0])
-    # Anycubic's levelling ends in SAVE_CONFIG, which restarts Klipper and forgets the homing:
-    # kobra3-168's first-layer test (job 45, 2026-10-27) levelled for 19 min, then died on its first
-    # move with "Must home axis first". Wait for Klipper to come back, then home again.
-    import time
-    deadline = time.time() + 90
-    while True:
-        try:
-            homed = _homed(host)
-            break
-        except Exception:                                           # noqa: BLE001
-            if time.time() > deadline:
-                raise
-            time.sleep(3)
-    if homed != "xyz":
+    printers.gcode(host, "G28\nBED_MESH_CALIBRATE", timeout=900)
+    _wait_idle(host, 900)
+    _alive(host, "levelling")
+    if _homed(host) != "xyz":
+        # job 45 (2026-10-27) started unhomed after levelling and died "Must home axis first"
         logger.warning("print farm: %s lost its homing in levelling -- homing again", host)
         printers.gcode(host, "G28", timeout=240)
         _alive(host, "homing after levelling")
+
+
+def _wait_idle(host: str, timeout: float) -> None:
+    """Until the printer has finished every queued command (print-station's waitForReady): the API can
+    answer before the macro's own steps are done."""
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            st = printers.moonraker(host, "/printer/objects/query?idle_timeout=state&webhooks=state",
+                                    timeout=4).get("status", {})
+            if st.get("webhooks", {}).get("state") == "ready" and st.get("idle_timeout", {}).get("state") != "Printing":
+                return
+        except Exception:                                           # noqa: BLE001
+            pass                                                    # Klipper restarting after SAVE_CONFIG
+        time.sleep(3)
+    raise RuntimeError(f"levelling didn't finish within {timeout / 60:.0f} min")
 
 
 def _homed(host: str) -> str:
@@ -1056,9 +1058,7 @@ def run_job(db_path: str, job_id: int, say=None) -> None:
         remote = printers.upload(printer, sliced["gcode"])
         _update_job(db_path, job_id, printer_file=remote, step="levelling")
         step = "levelling"
-        fil = filament_profile(material)
-        bed = int(fil["first_layer_bed_temperature"]) + int(tuning(db_path, printer["name"], material)["bed_offset"])
-        prepare(printer["host"], bed)
+        prepare(printer["host"])
         step = "starting"
         _update_job(db_path, job_id, step="starting")
         printers.act(printer["host"], "start", remote)

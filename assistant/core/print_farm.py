@@ -971,13 +971,15 @@ def _homed(host: str) -> str:
         .get("toolhead", {}).get("homed_axes") or ""
 
 
-def _mesh_adjust(host: str, timeout: float = printers.TIMEOUT) -> tuple[str, float, float]:
-    """(print state, gcode Z, how far the bed mesh is moving the nozzle right now)."""
-    st = printers.moonraker(host, "/printer/objects/query?print_stats=state&gcode_move=gcode_position,homing_origin"
-                                  "&toolhead=position", timeout=timeout).get("status", {})
+def _mesh_adjust(host: str, timeout: float = printers.TIMEOUT) -> tuple[str, float, float, float]:
+    """(print state, gcode Z, how far the bed mesh is moving the nozzle right now, mm of filament laid)."""
+    st = printers.moonraker(host, "/printer/objects/query?print_stats=state,filament_used"
+                                  "&gcode_move=gcode_position,homing_origin&toolhead=position",
+                            timeout=timeout).get("status", {})
     gz = st["gcode_move"]["gcode_position"][2]
     # the printer's own Z offset (z_offset below) isn't the mesh, so it's taken out
-    return st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz - st["gcode_move"]["homing_origin"][2]
+    return (st["print_stats"]["state"], gz, st["toolhead"]["position"][2] - gz - st["gcode_move"]["homing_origin"][2],
+            st["print_stats"].get("filament_used") or 0.0)
 
 
 def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) -> None:
@@ -987,46 +989,55 @@ def hold_mesh(host: str, name: str, minutes: float = 20, z_offset: float = 0.0) 
     compensation OFF -- the nozzle got exactly 0.000 correction on a bed 2 mm out of level, and
     BED_MESH_PROFILE LOAD=default inside the gcode file didn't stick. The same command sent through the
     API once the print was running turned it on at once (-0.27..-0.49 mm on the low side). So: once it's
-    printing low down, load it; if the correction then reads exactly zero three times running, load it
-    again. Done when the first layer is behind it.
+    printing low down, load it -- but only when the correction reads exactly zero three times running.
+    Done when the first layer is behind it.
+
+    2026-11-01, 164 died "MCU 'nozzle_mcu' shutdown: Timer too close" 16 min into a print. This used to
+    load once unconditionally the moment print_stats said printing -- which is DURING Anycubic's start
+    (levelling, heating), when Klipper holds every API command until it's done. Each try timed out here
+    after 30 s but stayed queued in Moonraker, and ~7 loads (up to 9 min old) hit the printer in one burst
+    on the first layer. Since the 10-28 auto_leveling fix the correction was already on both times
+    (+0.98 on 164, +0.40 on rockchip). So now: nothing until filament is actually being laid, load only
+    on a true zero, and one try -- a command that didn't answer is never repeated.
 
     z_offset is the printer's own first-layer offset (printers.z_offset; kobra3-164 needed -0.1 mm on
-    2026-10-27). It's nudged once, on the first load, on top of Anycubic's own automatic offset."""
+    2026-10-27). It's nudged once, on the first layer, on top of Anycubic's own automatic offset."""
     import time
-    deadline, loaded, zero = time.time() + minutes * 60, False, 0
+    deadline, loaded, nudged, zero = time.time() + minutes * 60, False, False, 0
     while time.time() < deadline:
         time.sleep(4)
         try:
-            state, gz, adj = _mesh_adjust(host)
+            state, gz, adj, laid = _mesh_adjust(host)
         except Exception:                                           # noqa: BLE001
             continue
         if state not in ("printing", "paused"):
-            if loaded:
+            if laid:
                 return                                              # finished or cancelled
             continue
+        if not laid:
+            continue                                                # still the printer's own start
         if gz > 1.0:
-            if loaded:
-                return                                              # past the first layer
-            continue
-        zero = zero + 1 if abs(adj) < 0.0005 else 0
-        if not loaded or zero >= 3:
-            try:
-                printers.gcode(host, "BED_MESH_PROFILE LOAD=default")
-                if not loaded and z_offset:
-                    # Once, and only as a nudge (Z_ADJUST): an absolute SET_GCODE_OFFSET Z=0 sent with every load
-                    # wiped Anycubic's own automatic Z offset, and 164, 166 and 168 all laid their first layers
-                    # too high (2026-10-27 22:12-22:16). Nothing is sent for a printer without an offset.
-                    # Only the difference to what's already set: an offset survives from one print to the next,
-                    # and a plain -0.1 nudge put 164 at -0.2 (2026-10-27 22:25).
-                    now = printers.moonraker(host, "/printer/objects/query?gcode_move=homing_origin").get(
-                        "status", {}).get("gcode_move", {}).get("homing_origin", [0, 0, 0])[2]
-                    if abs(float(z_offset) - now) > 0.001:
-                        printers.gcode(host, f"SET_GCODE_OFFSET Z_ADJUST={float(z_offset) - now:.3f} MOVE=1")
-                logger.info("print farm: %s -- loaded the full bed mesh at Z %.2f (correction was %+.3f)%s", name, gz, adj,
-                            f", Z offset nudged {float(z_offset):+.2f}" if not loaded and z_offset else "")
-            except Exception:                                       # noqa: BLE001
-                logger.exception("print farm: %s -- couldn't load the bed mesh", name)
-            loaded, zero = True, 0
+            return                                                  # past the first layer
+        try:
+            if not nudged and z_offset:
+                # Once, and only as a nudge (Z_ADJUST): an absolute SET_GCODE_OFFSET Z=0 wiped Anycubic's own
+                # automatic Z offset, and 164, 166 and 168 all laid their first layers too high (2026-10-27
+                # 22:12-22:16). Only the difference to what's already set: an offset survives from one print
+                # to the next, and a plain -0.1 nudge put 164 at -0.2 (2026-10-27 22:25).
+                nudged = True
+                now = printers.moonraker(host, "/printer/objects/query?gcode_move=homing_origin").get(
+                    "status", {}).get("gcode_move", {}).get("homing_origin", [0, 0, 0])[2]
+                if abs(float(z_offset) - now) > 0.001:
+                    printers.gcode(host, f"SET_GCODE_OFFSET Z_ADJUST={float(z_offset) - now:.3f} MOVE=1", timeout=120)
+                    logger.info("print farm: %s -- Z offset nudged to %+.2f", name, float(z_offset))
+            zero = zero + 1 if abs(adj) < 0.0005 else 0
+            if zero >= 3 and not loaded:
+                loaded = True
+                printers.gcode(host, "BED_MESH_PROFILE LOAD=default", timeout=120)
+                logger.info("print farm: %s -- mesh correction was off at Z %.2f; loaded the full bed mesh", name, gz)
+        except Exception:                                           # noqa: BLE001
+            logger.exception("print farm: %s -- a first-layer command didn't answer; not repeating it", name)
+            return
     logger.warning("print farm: %s -- gave up holding the bed mesh after %.0f min", name, minutes)
 
 
@@ -1061,7 +1072,7 @@ def guard_meshes(db_path: str) -> list[str]:
         if not p.get("online") or p["host"] in _holding:
             continue
         try:
-            state, gz, _ = _mesh_adjust(p["host"], timeout=2)
+            state, gz, _, _ = _mesh_adjust(p["host"], timeout=2)
         except Exception:                                           # noqa: BLE001
             continue
         if state == "printing" and gz <= 1.0 and start_hold(p["host"], p["name"], p.get("z_offset") or 0.0):

@@ -11,6 +11,7 @@ made the first time one is viewed, into <generated>/3d-models/cache, simplified 
 output and three.js examples), macOS "._" shadow files, Google Drive (G: streams -- reading a file
 downloads it) and the copies on the NAS.
 """
+import hashlib
 import io
 import json
 import logging
@@ -57,6 +58,14 @@ CREATE TABLE IF NOT EXISTS model_files (
     size_mm TEXT,                  -- JSON [x, y, z], once previewed
     triangles INTEGER,
     viewed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS model_groups (
+    gid TEXT PRIMARY KEY,          -- hash of root + key
+    root TEXT NOT NULL,
+    key TEXT NOT NULL,             -- the project folder, relative to the root ('file:<name>' for a loose file)
+    category TEXT NOT NULL,
+    source TEXT NOT NULL,          -- 'words' | 'local model' | 'unsorted' | 'jack'
+    updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS model_library_scans (
     root TEXT PRIMARY KEY,
@@ -145,6 +154,7 @@ def scan(cfg, only: list[str] | None = None) -> dict:
             conn.commit()
             counts[root] = seen
             logger.info("model library: %s -> %d files in %.1fs", root, seen, time.monotonic() - started)
+    organize(cfg)
     return counts
 
 
@@ -207,6 +217,15 @@ def find(cfg, query: str = "", limit: int = 20, viewable_only: bool = False) -> 
             "results": [_item(s[4]) for s in scored[:max(1, min(limit, 60))]]}
 
 
+PRINTABLE = (".stl", ".3mf", ".obj")
+
+
+def printable_count(cfg) -> int:
+    marks = ",".join("?" * len(PRINTABLE))
+    with closing(_connect(cfg.db_path)) as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM model_files WHERE lower(ext) IN ({marks})", PRINTABLE).fetchone()[0]
+
+
 def folders(cfg, conn=None) -> list[dict]:
     """The top-level folders of the library, biggest first."""
     own = conn is None
@@ -238,6 +257,269 @@ def get(cfg, model_id: str) -> dict | None:
     with closing(_connect(cfg.db_path)) as conn:
         row = conn.execute("SELECT * FROM model_files WHERE id = ?", (int(m.group(1)),)).fetchone()
     return _item(row) if row else None
+
+
+# --- shelves: categories and groups -------------------------------------------------------------
+# Jack, 2026-10-31: "organize them. By category and then grouped by related items. Like multi part
+# pieces." A group is a project folder -- every part of a multi-part print lives in the one folder he
+# downloaded -- and each group gets one category. Names decide most of them; the local model on
+# simrig sorts the rest; whatever he moves himself stays where he put it.
+
+CATEGORIES = ["Lamps & lighting", "Vases & planters", "Storage & organizers", "Desk & office", "Kitchen",
+              "Characters & figures", "Toys & games", "Keychains & medals", "Holiday & decor",
+              "Printer parts & tools", "Home & garden", "Other"]
+
+# Folder names that say nothing about what's inside: the group is the folder below them.
+_GENERIC_DIR = re.compile(r"^(stls?|stl[ _-]?files|3mf([ _-]?files)?|objs?|files?|prints?|parts|models?|archive|"
+                          r"images|default|libraries|source)( ?\(\d+\))*$", re.I)
+
+# First match wins, so the specific shelves come before the catch-alls. English, Spanish and
+# Portuguese -- a lot of the collection came from Latin American designers.
+_CATEGORY_WORDS = [
+    ("Keychains & medals", r"keychain|key ?chain|llaver|chaveiro|medal|medalla"),
+    ("Lamps & lighting", r"lamp|lampe|lámpara|lampara|luminaria|light|lantern|shade|lithophane|\bled\b|"
+                         r"night ?light|candle|diffuser|vela"),
+    ("Vases & planters", r"vase|vaso|planter|maceta|macetita|plant|\bpots?\b|flower ?pot|succulent|jarr[oó]n|"
+                         r"florero|cachepot|robert|relaxito"),
+    ("Kitchen", r"cookie|cutter|cortador|kitchen|cocina|spice|\bcups?\b|\bmugs?\b|taza|coaster|\bmate\b|bottle"),
+    ("Storage & organizers", r"organi[sz]|drawer|storage|\bbox(es)?\b|\bbins?\b|tray|rack|shelf|gridfinity|"
+                             r"multiboard|cubes?|dispenser|caddy|container|crate|caja|knoxhult|suporte|soporte|holder"),
+    ("Desk & office", r"\bpen\b|pencil|desk|\bstand\b|phone ?stand|headphone|monitor|cable|lapiz|escritorio"),
+    ("Characters & figures", r"figur|bust|statue|character|articulated|groot|yoda|mario|pok[eé]mon|dratini|"
+                             r"weedle|ahsoka|star ?wars|avengers|batman|dragon|40k|warhammer|sororitas|nun |"
+                             r"\bminis?\b|miniature|skull|alien|ghostbusters|stitch|robot|snoopy|flork|messi|"
+                             r"simpsons|venom|mermaid|sirena|mask|emoji|kaido|elsa|minnie|disney|marvel"),
+    ("Toys & games", r"dice|fidget|flexi|puzzle|\bgame|toy|spinner|lego|kit card|forklift|dynamech"),
+    ("Holiday & decor", r"christmas|navidad|natal|halloween|ornament|xmas|easter|decor|wall ?art|\bsign|"
+                        r"letters|dreamcatcher|frame|heart|coraz[oó]n"),
+    ("Printer parts & tools", r"nozzle|mount|bracket|printer|prusa|bambu|spool|\btools?\b|clip|hook|hinge|"
+                              r"adapter|enclosure|filament|calibra|fit test|broca|drill"),
+    ("Home & garden", r"garden|sprinkler|bird|pajaro|turbine|door|bathroom|shoe"),
+]
+_CATEGORY_RX = [(c, re.compile(rx, re.I)) for c, rx in _CATEGORY_WORDS]
+_LLM_BATCH = 40
+
+
+def _group_key(folder: str, name: str) -> str:
+    parts = [p for p in re.split(r"[\\/]", folder or "") if p]
+    if not parts:
+        return f"file:{name}"
+    key = []
+    for p in parts:
+        key.append(p)
+        if not _GENERIC_DIR.match(p):
+            break
+    return "/".join(key)
+
+
+def _gid(root: str, key: str) -> str:
+    return hashlib.sha1(f"{root}|{key}".encode("utf-8")).hexdigest()[:12]
+
+
+def _group_title(key: str, names: list[str]) -> str:
+    if key.startswith("file:"):
+        return key[5:]
+    parts = key.split("/")
+    named = [p for p in parts if not _GENERIC_DIR.match(p)]
+    title = named[-1] if named else (names[0] if names else parts[-1])
+    title = re.sub(r"\s*-\s*files$|\s*-\s*\d{5,}$|_\d{6,}|@\w+$", "", title, flags=re.I)
+    return re.sub(r"[_+]+", " ", title).strip() or parts[-1]
+
+
+def _by_words(key: str, names: list[str]) -> str | None:
+    text = " ".join([key, *names[:40]]).replace("_", " ").replace("+", " ")
+    for cat, rx in _CATEGORY_RX:
+        if rx.search(text):
+            return cat
+    return None
+
+
+def _gather(conn) -> dict:
+    """Every printable file, bucketed into its group: {gid: {root, key, rows}}."""
+    marks = ",".join("?" * len(PRINTABLE))
+    groups: dict[str, dict] = {}
+    for r in conn.execute(f"SELECT * FROM model_files WHERE lower(ext) IN ({marks}) ORDER BY folder, name", PRINTABLE):
+        key = _group_key(r["folder"], r["name"])
+        g = groups.setdefault(_gid(r["root"], key), {"root": r["root"], "key": key, "rows": []})
+        g["rows"].append(r)
+    for g in groups.values():
+        g["rows"] = _without_copies(g["rows"])
+    return groups
+
+
+_COPY = re.compile(r"^(.*?)(?: ?\(\d+\))+$")
+
+
+def _without_copies(rows: list) -> list:
+    """Drop a browser's re-download of a file already there -- 'base (2)' beside 'base', same folder,
+    same size. Half the steampunk lamp's 350 'parts' were these; printing them all would print it twice."""
+    have = {(r["folder"], r["name"], r["ext"], r["bytes"]) for r in rows}
+    out = []
+    for r in rows:
+        m = _COPY.match(r["name"])
+        if m and (r["folder"], m.group(1), r["ext"], r["bytes"]) in have:
+            continue
+        out.append(r)
+    return out
+
+
+_organize_lock = threading.Lock()
+
+
+def organize(cfg) -> dict:
+    """Give every group a category: by its names first, then (in the background) the local model
+    for the ones names can't place. Never touches a group Jack moved himself."""
+    with _organize_lock, closing(_connect(cfg.db_path)) as conn:
+        groups = _gather(conn)
+        known = {r["gid"]: r for r in conn.execute("SELECT gid, source, category FROM model_groups")}
+        now = datetime.now(timezone.utc).isoformat()
+        unsorted = 0
+        for gid, g in groups.items():
+            have = known.get(gid)
+            if have and have["source"] in ("jack", "local model"):
+                continue
+            cat = _by_words(g["key"], [r["name"] for r in g["rows"]])
+            source = "words" if cat else "unsorted"
+            unsorted += not cat
+            if have and have["category"] == (cat or "Other") and have["source"] == source:
+                continue
+            conn.execute("INSERT OR REPLACE INTO model_groups (gid, root, key, category, source, updated_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?)", (gid, g["root"], g["key"], cat or "Other", source, now))
+        conn.executemany("DELETE FROM model_groups WHERE gid = ?", [(gid,) for gid in known if gid not in groups])
+        conn.commit()
+    if unsorted:
+        threading.Thread(target=_sort_with_local_model, args=(cfg,), name="model-library-sort", daemon=True).start()
+    return {"groups": len(groups), "unsorted": unsorted}
+
+
+def _sort_with_local_model(cfg) -> None:
+    """Ask simrig's warm local model to shelve what names couldn't. Skipped while simrig is lent out
+    for a render (or racing); those groups stay in Other until the next scan tries again."""
+    host = getattr(cfg, "local_llm_host", None)
+    model = getattr(cfg, "local_llm_model", None)
+    if not host or not model:
+        return
+    import httpx
+    from . import gpu_bridge
+    if gpu_bridge.simrig_reserved(cfg.db_path):
+        return
+    with closing(_connect(cfg.db_path)) as conn:
+        pending = {r["gid"] for r in conn.execute("SELECT gid FROM model_groups WHERE source = 'unsorted'")}
+        found = {gid: g for gid, g in _gather(conn).items() if gid in pending}
+    batch_ids = list(found)
+    shelves = [c for c in CATEGORIES if c != "Other"]
+    for i in range(0, len(batch_ids), _LLM_BATCH):
+        batch = batch_ids[i:i + _LLM_BATCH]
+        listing = "\n".join(f'{n}. folder "{found[gid]["key"]}", files: '
+                            f'{", ".join(r["name"] for r in found[gid]["rows"][:6])}'
+                            for n, gid in enumerate(batch, 1))
+        prompt = ("These are folders of 3D-printable files (names may be Spanish or Portuguese). Put each on one "
+                  f"shelf from this list: {', '.join(shelves)}, Other. Use Other only when the names give no clue.\n"
+                  f"{listing}\n\nAnswer JSON only: {{\"1\": \"<shelf>\", \"2\": \"<shelf>\", ...}}")
+        try:
+            res = httpx.post(f"{host.rstrip('/')}/api/chat", timeout=180, json={
+                "model": model, "stream": False, "format": "json", "think": False,
+                "options": {"temperature": 0}, "messages": [{"role": "user", "content": prompt}]})
+            res.raise_for_status()
+            answer = json.loads(res.json()["message"]["content"])
+        except Exception as e:  # noqa: BLE001
+            logger.warning("model library: local model couldn't sort %d groups: %s", len(batch), e)
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with closing(_connect(cfg.db_path)) as conn:
+            for n, gid in enumerate(batch, 1):
+                cat = answer.get(str(n))
+                if cat in CATEGORIES:
+                    conn.execute("UPDATE model_groups SET category = ?, source = 'local model', updated_at = ? "
+                                 "WHERE gid = ? AND source = 'unsorted'", (cat, now, gid))
+            conn.commit()
+        logger.info("model library: local model sorted %d groups", len(batch))
+
+
+def _shelved(cfg) -> tuple[dict, dict]:
+    """(groups, their model_groups rows), organizing first if nothing has been yet."""
+    ensure_index(cfg)
+    with closing(_connect(cfg.db_path)) as conn:
+        empty = conn.execute("SELECT 1 FROM model_groups LIMIT 1").fetchone() is None
+    if empty:
+        organize(cfg)
+    with closing(_connect(cfg.db_path)) as conn:
+        cats = {r["gid"]: r for r in conn.execute("SELECT gid, category, source FROM model_groups")}
+        return _gather(conn), cats
+
+
+def shelves(cfg) -> list[dict]:
+    """Each category with how many groups and files it holds, in CATEGORIES order."""
+    found, cats = _shelved(cfg)
+    tally = {c: {"category": c, "groups": 0, "files": 0} for c in CATEGORIES}
+    for gid, g in found.items():
+        cat = cats[gid]["category"] if gid in cats else "Other"
+        t = tally.get(cat, tally["Other"])
+        t["groups"] += 1
+        t["files"] += len(g["rows"])
+    return list(tally.values())
+
+
+def _group_summary(gid: str, g: dict, cat) -> dict:
+    rows = g["rows"]
+    return {"id": f"grp-{gid}", "title": _group_title(g["key"], [r["name"] for r in rows]),
+            "category": cat["category"] if cat else "Other", "sorted_by": cat["source"] if cat else "unsorted",
+            "folder": g["key"], "root": g["root"], "parts": len(rows), "bytes": sum(r["bytes"] for r in rows),
+            "newest": max(r["mtime"] for r in rows), "first": f"lib-{rows[0]['id']}"}
+
+
+def groups(cfg, category: str = "", search: str = "", limit: int = 300, offset: int = 0) -> dict:
+    """The groups on one shelf (or every shelf), newest first -- or, with search, the groups whose
+    folder, file or shelf names hold all the words; failing that, the ones holding the most."""
+    found, cats = _shelved(cfg)
+    words = [w for w in re.findall(r"[a-z0-9]+", (search or "").lower()) if w not in _NOISE and len(w) > 1]
+    scored = []
+    for gid, g in found.items():
+        shelf = cats[gid]["category"] if gid in cats else "Other"
+        if category and shelf != category:
+            continue
+        hits = 0
+        if words:
+            text = " ".join([g["key"], shelf, *(r["name"] for r in g["rows"])]).lower()
+            hits = sum(bool(re.search(rf"(?<![a-z]){re.escape(w)}", text)) for w in words)  # 'bin' isn't in 'cabinet'
+            if not hits:
+                continue
+        scored.append((hits, sum(w in g["key"].lower() for w in words), _group_summary(gid, g, cats.get(gid))))
+    if words and any(s[0] == len(words) for s in scored):
+        scored = [s for s in scored if s[0] == len(words)]
+    scored.sort(key=lambda s: (-s[0], -s[1], -s[2]["newest"]))
+    out = [s[2] for s in scored]
+    return {"total": len(out), "groups": out[offset:offset + limit]}
+
+
+def group(cfg, group_id: str) -> dict | None:
+    """One group with every part, labelled by its subfolder inside the project (variants, colours)."""
+    gid = (group_id or "").removeprefix("grp-")
+    with closing(_connect(cfg.db_path)) as conn:
+        cat = conn.execute("SELECT * FROM model_groups WHERE gid = ?", (gid,)).fetchone()
+        g = _gather(conn).get(gid)
+    if not g:
+        return None
+    out = _group_summary(gid, g, cat)
+    prefix = g["key"].replace("/", os.sep)
+    out["files"] = [{**_item(r), "part": r["name"],
+                     "variant": (r["folder"][len(prefix):] if r["folder"].startswith(prefix) else "")
+                     .strip("\\/").replace(os.sep, " › ")} for r in g["rows"]]
+    return out
+
+
+def set_group_category(cfg, group_id: str, category: str) -> dict:
+    """Jack moves a group to another shelf; it stays there through every rescan."""
+    if category not in CATEGORIES:
+        raise LibraryError(f"No shelf called {category!r}.")
+    gid = (group_id or "").removeprefix("grp-")
+    with closing(_connect(cfg.db_path)) as conn:
+        n = conn.execute("UPDATE model_groups SET category = ?, source = 'jack', updated_at = ? WHERE gid = ?",
+                         (category, datetime.now(timezone.utc).isoformat(), gid)).rowcount
+        conn.commit()
+    if not n:
+        raise LibraryError("That group isn't in the library any more.")
+    return {"id": f"grp-{gid}", "category": category}
 
 
 # --- reading the formats ------------------------------------------------------------------------

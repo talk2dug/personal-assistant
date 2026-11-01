@@ -49,6 +49,7 @@ class NewJob(BaseModel):
     where: str = "any"
     priority: int = 0
     printer: str | None = None
+    settings: dict | None = None
 
 
 @router.post("/queue")
@@ -61,7 +62,7 @@ def add_to_queue(body: NewJob, request: Request):
     try:
         return print_farm.add_job(db_path, found["path"], name=found["name"], material=body.material,
                                   quality=body.quality, copies=body.copies, location=body.where,
-                                  priority=body.priority, printer=body.printer)
+                                  priority=body.priority, printer=body.printer, settings=body.settings)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

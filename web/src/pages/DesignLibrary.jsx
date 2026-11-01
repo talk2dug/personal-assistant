@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
+import ModelShelf from './library/ModelShelf'
 import './design-library.css'
 
 /**
@@ -25,6 +26,9 @@ const CATEGORY_META = {
   room: { label: 'Rooms', tag: 'ROOM' },
   stl_model: { label: 'STL models', tag: 'STL' },
 }
+
+// His 3D library has no status workflow -- the files are his, read in place, never moved.
+const NO_STATUS = new Set(['stl_model'])
 
 const CATEGORY_ORDER = Object.keys(CATEGORY_META)
 
@@ -193,6 +197,7 @@ export default function DesignLibrary() {
   const [busy, setBusy] = useState(false)
 
   const isImport = category === 'local_import'
+  const isModels = category === 'stl_model'
 
   const loadCounts = useCallback(() => {
     // Two independent requests resolving in either order -- both merge functionally so
@@ -203,6 +208,7 @@ export default function DesignLibrary() {
   }, [])
 
   const loadItems = useCallback(() => {
+    if (isModels) { setItems([]); setLoading(false); return }
     setLoading(true)
     setError(null)
     const request = isImport
@@ -212,7 +218,7 @@ export default function DesignLibrary() {
       .then((rows) => setItems(rows.map((r) => normalize(category, r))))
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
-  }, [category, statusFilter, search, isImport])
+  }, [category, statusFilter, search, isImport, isModels])
 
   useEffect(() => { loadCounts() }, [loadCounts])
   useEffect(() => { loadItems() }, [loadItems])
@@ -274,12 +280,12 @@ export default function DesignLibrary() {
       <header className="dl-header">
         <div>
           <h1>Design Library</h1>
-          <p className="dl-sub">{CATEGORY_META[category].label} · {filtered.length} shown</p>
+          <p className="dl-sub">{CATEGORY_META[category].label}{isModels ? ' · sorted into shelves, multi-part prints kept together' : ` · ${filtered.length} shown`}</p>
         </div>
-        <div className="dl-view-toggle">
+        {!isModels && <div className="dl-view-toggle">
           <button type="button" className={view === 'grid' ? 'is-on' : ''} onClick={() => setView('grid')}>Grid</button>
           <button type="button" className={view === 'list' ? 'is-on' : ''} onClick={() => setView('list')}>List</button>
-        </div>
+        </div>}
       </header>
 
       <div className="dl-toolbar hud-panel">
@@ -287,10 +293,12 @@ export default function DesignLibrary() {
           type="search" className="dl-search" placeholder={`Search ${CATEGORY_META[category].label.toLowerCase()}…`}
           value={search} onChange={(e) => setSearch(e.target.value)} disabled={isImport}
         />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="">all statuses</option>
-          {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
+        {!NO_STATUS.has(category) && (
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <option value="">all statuses</option>
+            {statuses.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        )}
       </div>
 
       {error && <div className="media-error">{error}</div>}
@@ -298,6 +306,7 @@ export default function DesignLibrary() {
       <div className="dl-body">
         <CategoryRail counts={counts} category={category} onPick={setCategory} />
 
+        {isModels ? <ModelShelf search={search} /> : <>
         <div className="dl-main">
           {selected.size > 0 && (
             <div className="media-bulk">
@@ -332,8 +341,10 @@ export default function DesignLibrary() {
                              loading="lazy"
                              onError={(e) => { e.target.style.display = 'none' }} />
                       : <span className="dl-card-tag">{CATEGORY_META[category].tag}</span>}
-                    <input type="checkbox" checked={selected.has(it.id)} onChange={() => toggle(it.id)} />
-                    <span className={`dl-card-badge is-${it.status}`}>{it.status}</span>
+                    {!NO_STATUS.has(category) && <>
+                      <input type="checkbox" checked={selected.has(it.id)} onChange={() => toggle(it.id)} />
+                      <span className={`dl-card-badge is-${it.status}`}>{it.status}</span>
+                    </>}
                   </div>
                   <button type="button" className="dl-card-body" onClick={() => setSelectedId(it.id)}>
                     <span className="dl-card-title">{it.title}</span>
@@ -378,6 +389,7 @@ export default function DesignLibrary() {
 
         <Inspector item={selectedItem} category={category} busy={busy}
                    onDecide={decide} onGenerateMockup={generateMockup} />
+        </>}
       </div>
     </div>
   )

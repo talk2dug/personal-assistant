@@ -15,9 +15,10 @@ import mimetypes
 import pathlib
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from ...core import design_assets, library_assets
+from ...core import design_assets, library_assets, model_library
 from ..auth import require_owner
 
 router = APIRouter(prefix="/api/library", tags=["library"])
@@ -67,7 +68,45 @@ async def categories(request: Request):
     db = request.app.state.cfg.db_path
     counts = library_assets.category_counts(db, owner["id"])
     counts["design"] = len(design_assets.catalogue(db, owner["id"], status=None, limit=100000))
+    counts["stl_model"] = await run_in_threadpool(model_library.printable_count, request.app.state.cfg)
     return {"counts": counts}
+
+
+# --- his 3D library: shelves (categories) of groups (project folders, so multi-part prints stay
+# together). model_library's index of his drives, not a library_assets shelf. Off the event loop:
+# a first-ever index is a full drive walk.
+
+@router.get("/models/shelves")
+async def model_shelves(request: Request):
+    require_owner(request)
+    return {"shelves": await run_in_threadpool(model_library.shelves, request.app.state.cfg)}
+
+
+@router.get("/models/groups")
+async def model_groups(request: Request, category: str = "", search: str = "", limit: int = 300, offset: int = 0):
+    require_owner(request)
+    return await run_in_threadpool(model_library.groups, request.app.state.cfg, category, search,
+                                   min(limit, 1000), offset)
+
+
+@router.get("/models/groups/{group_id}")
+async def model_group(group_id: str, request: Request):
+    require_owner(request)
+    g = await run_in_threadpool(model_library.group, request.app.state.cfg, group_id)
+    if not g:
+        raise HTTPException(404, "That group isn't in the library any more.")
+    return g
+
+
+@router.post("/models/groups/{group_id}/category")
+async def move_model_group(group_id: str, request: Request):
+    require_owner(request)
+    body = await request.json()
+    try:
+        return await run_in_threadpool(model_library.set_group_category, request.app.state.cfg, group_id,
+                                       body.get("category", ""))
+    except model_library.LibraryError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 @router.get("/assets/{category}/{asset_id}/media")

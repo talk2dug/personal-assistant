@@ -317,7 +317,7 @@ class ClaudeCLIClient:
 
     def engineer(
         self, instructions: str, system_prompt: str, tools: list[dict], timeout: int | None = None,
-        employee_key: str | None = None,
+        employee_key: str | None = None, max_thinking_tokens: int | None = None,
     ) -> str:
         """One-shot dev-team task with real tool access, for 'execute'-tier employees
         (staff.py) -- the one employee capability that can act rather than only report.
@@ -336,6 +336,8 @@ class ClaudeCLIClient:
         """
         env = dict(os.environ)
         denied = list(DENIED_TOOLS)
+        if max_thinking_tokens is not None:
+            env["MAX_THINKING_TOKENS"] = str(max_thinking_tokens)
 
         with tempfile.TemporaryDirectory(prefix="jarvis-engineer-") as workdir:
             command = self._base_command()

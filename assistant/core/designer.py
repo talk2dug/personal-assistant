@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 
 JOB_TIMEOUT = 45 * 60
 MODEL = "opus"
+# Per-turn thinking cap. Job 3 (2026-10-30, 3-DOF leg redesign) read three parts, then spent two whole
+# turns -- 64,000 thinking tokens, ~15 min each, every token of output -- working the leg geometry out in
+# its head, hit max_tokens with no tool call both times, and died at the 45 min cap with nothing on the
+# bench. Capped, a turn has to end in an edit or a query.
+MAX_THINKING = 16000
 SOURCE = "design_studio"
 
 # The studio tools the designer may call (personal_tools serves them through the MCP bridge). Nothing
@@ -111,6 +116,11 @@ ADAPT it: re-pocket for his servos, add his battery tray / boards, cut mounting 
 don't fit with your own code parts. Designs on MakerWorld / Printables / Thingiverse need his login: record \
 them in the project (decisions: "candidate: <name> <url> -- why") so he can download and drop them in, and \
 carry on designing your own meanwhile. Say where every imported part came from and its licence.
+
+PACE. Work on the bench, not in your head. Build one part (or one change) at a time, then measure it with \
+studio_query and fix it before the next; let the kernel answer geometry questions instead of deriving \
+coordinates by hand. A big change (new joint, new lengths, new angles) is several small edits, each checked. \
+You have 45 minutes in total and nothing counts until it is on the bench.
 
 PROCESS.
 1. design_project get -- the brief, his answers, decisions, parts. parts_library for researched parts \
@@ -224,7 +234,7 @@ def _run(cfg, jid: int, brief: str, owner_user_id: int, tool_schemas: list[dict]
                            if project else "There is no active design project: start one (design_project start) first.\n\n")
                         + "Design it now, to the bar in your instructions. Finish with the report for Jack.")
         report = llm.engineer(instructions, DESIGNER_SYSTEM, tool_schemas, timeout=JOB_TIMEOUT,
-                              employee_key="designer")
+                              employee_key="designer", max_thinking_tokens=MAX_THINKING)
         report = (report or "").strip() or "The designer finished but wrote no report."
         _set(cfg.db_path, jid, status="done", result=report[:6000], finished_at=_now())
         logger.info("designer: job %s done in %.0f s", jid, time.monotonic() - began)

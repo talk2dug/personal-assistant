@@ -253,6 +253,45 @@
 .dl-inspector-actions button:disabled { opacity: 0.4; cursor: default; }
 .dl-inspector-hint { font-size: 10.5px; line-height: 1.4; color: var(--text-faint); }
 
+/* STL models: the 3D preview and the print panel */
+.dl-model { position: relative; margin-top: 8px; }
+.dl-model-view {
+  width: 100%;
+  height: 240px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-dim);
+  cursor: grab;
+}
+.dl-model-view canvas { display: block; }
+.dl-model-msg { font-size: 11px; color: var(--text-faint); padding: 6px 0; }
+.dl-model-view + .dl-model-msg { position: absolute; left: 10px; top: 10px; }
+.dl-model-msg.is-error { color: var(--red); }
+.dl-print { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
+.dl-print-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 11.5px; }
+.dl-print-row > span { color: var(--text-faint); flex: none; }
+.dl-print-row select, .dl-print-row input { min-width: 0; flex: 1; max-width: 220px; }
+.dl-print-done { font-size: 11.5px; line-height: 1.4; margin-top: 4px; }
+
+/* STL models: shelves of groups (a multi-part print is one card) */
+.dl-shelves { display: flex; flex-wrap: wrap; gap: 6px; }
+.dl-shelves .chip.is-on { border-color: var(--amber); color: var(--amber); background: rgba(232, 163, 61, 0.1); }
+.dl-shelves .dl-rail-count { margin-left: 4px; }
+.dl-card-thumb-btn { appearance: none; cursor: pointer; border: 0; width: 100%; }
+.dl-card-thumb-btn:hover .dl-card-tag { color: var(--steel-mid); }
+.dl-parts { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.dl-parts-list { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--border-dim); }
+.dl-part {
+  appearance: none; cursor: pointer; width: 100%; display: flex; flex-direction: column; gap: 1px;
+  background: transparent; border: 0; border-bottom: 1px solid var(--border-dim); padding: 5px 8px; text-align: left;
+}
+.dl-part:hover { background: var(--bg-inset); }
+.dl-part.is-on { background: var(--bg-inset); border-left: 2px solid var(--amber); }
+.dl-part-name { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-part-meta { font-family: var(--font-mono); font-size: 9.5px; color: var(--text-faint); }
+.dl-shelf-move { margin-top: 12px; }
+.dl-print-which { margin-top: 12px; display: flex; gap: 14px; font-size: 11.5px; color: var(--text-dim); }
+.dl-print-which input { margin-right: 4px; }
+
 @media (max-width: 1000px) {
   .dl-body { flex-direction: column; }
   .dl-rail { flex: none; width: 100%; flex-direction: row; flex-wrap: wrap; }

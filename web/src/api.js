@@ -352,6 +352,16 @@ export const api = {
         limit, offset,
       })}`),
   libraryCategories: () => request('/api/library/categories'),
+  queuePrint: (job) => request('/api/printers/queue', { method: 'POST', body: JSON.stringify(job) }),
+  printerBedClear: (name) => request(`/api/printers/${encodeURIComponent(name)}/bed-clear`, { method: 'POST' }),
+  printers: () => request('/api/printers'),
+  // His 3D library: shelves (categories) of groups (project folders -- a multi-part print is one group).
+  modelShelves: () => request('/api/library/models/shelves'),
+  modelGroups: ({ category = '', search = '', limit = 300 } = {}) =>
+    request(`/api/library/models/groups?${new URLSearchParams({ category, search, limit })}`),
+  modelGroup: (id) => request(`/api/library/models/groups/${encodeURIComponent(id)}`),
+  moveModelGroup: (id, category) => request(`/api/library/models/groups/${encodeURIComponent(id)}/category`,
+    { method: 'POST', body: JSON.stringify({ category }) }),
   addLibraryAsset: (asset) =>
     request('/api/library/assets', { method: 'POST', body: JSON.stringify(asset) }),
   decideLibraryAsset: (id, category, status) =>

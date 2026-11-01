@@ -248,6 +248,40 @@ def _slice_plate(db_path: str, job: dict, prof: str, material: str, tune: dict, 
     return _run_slicer(db_path, job, src, prof, material, tune, settings, adhesion, why)
 
 
+# 2026-11-01: kobra3-164 (V2) shut down "MCU 'nozzle_mcu' shutdown: Timer too close" at the same point
+# twice, layer 15 of the Earth globe, with nothing else talking to it. Its first 15 layers held 1,500 fan
+# commands: the sphere's underside is all "Overhang perimeter", which PrusaSlicer cools at
+# bridge_fan_speed (100 %) and every short segment after at max_fan_speed (60 %) -- M106 S255 / S153
+# several times a second, every one of them a message to the toolhead board the part fan hangs off.
+# Per layer, the fan now only goes UP: once it rises it stays there until the next layer, so a layer
+# changes it about twice instead of a hundred times. Overhangs still get full cooling.
+FAN_PASS = "calm-fan-v1"
+_M106 = re.compile(r"^M106\s+(?:P\d+\s+)?S(\d+(?:\.\d+)?)")
+
+
+def calm_fan(src: str, dst: str) -> int:
+    """Copy gcode src to dst without the part fan's back-and-forth inside a layer; returns how many
+    fan commands were dropped. M107 (fan off) and anything before the first layer are left alone."""
+    dropped, speed, in_layers = 0, None, False
+    with open(src, encoding="utf-8", errors="surrogateescape", newline="") as fin, \
+            open(dst, "w", encoding="utf-8", errors="surrogateescape", newline="") as fout:
+        for line in fin:
+            if line.startswith(";LAYER_CHANGE"):
+                in_layers, speed = True, None
+            elif in_layers and line.startswith("M106"):
+                m = _M106.match(line)
+                if m:
+                    s = float(m.group(1))
+                    if speed is not None and s <= speed:
+                        dropped += 1
+                        continue
+                    speed = s
+            elif line.startswith("M107"):
+                speed = None
+            fout.write(line)
+    return dropped
+
+
 def _run_slicer(db_path: str, job: dict, src: str, prof: str, material: str, tune: dict, settings: dict,
                 adhesion: str, why: str) -> dict:
     args = slice_args(src, prof, material, job["quality"], int(job["copies"] or 1), tune,
@@ -257,16 +291,21 @@ def _run_slicer(db_path: str, job: dict, src: str, prof: str, material: str, tun
     # The profiles' contents count too: a fixed start gcode must not be served a stale cached slice.
     loaded = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--load"]
     prof_stamp = [(f, os.stat(f).st_mtime) for f in loaded if os.path.exists(f)]
-    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args, prof_stamp]).encode()).hexdigest()[:12]
+    key = hashlib.sha256(json.dumps([src, st.st_size, st.st_mtime, args, prof_stamp, FAN_PASS]).encode()).hexdigest()[:12]
     base = re.sub(r"[^A-Za-z0-9]+", "_", job["name"]).strip("_")[:40] or "job"
     os.makedirs(OUT_DIR, exist_ok=True)
     out = os.path.join(OUT_DIR, f"{base}_{prof}_{material}_{job['quality']}_{key}.gcode")
     if not os.path.exists(out):
         exe = core_db.get_setting(db_path, SLICER_KEY) or SLICER
-        proc = subprocess.run([exe, *args, "--output", out, src], capture_output=True, text=True, timeout=900,
+        raw = out + ".raw"
+        proc = subprocess.run([exe, *args, "--output", raw, src], capture_output=True, text=True, timeout=900,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if proc.returncode != 0 or not os.path.exists(out):
+        if proc.returncode != 0 or not os.path.exists(raw):
             raise RuntimeError(f"PrusaSlicer failed: {(proc.stderr or proc.stdout)[-400:]}")
+        dropped = calm_fan(raw, out)
+        os.remove(raw)
+        if dropped:
+            logger.info("print_farm: job %s -- dropped %d back-and-forth fan changes", job.get("id"), dropped)
     est, grams = _estimates(out)
     return {"gcode": out, "est_min": est, "filament_g": grams, "adhesion": adhesion, "why": why}
 

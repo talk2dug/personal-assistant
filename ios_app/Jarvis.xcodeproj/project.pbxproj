@@ -31,7 +31,6 @@
 		8A5611D71E39DDE084B947A8 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		949FBCF46D93A77A62D3216F /* CameraGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraGrabber.swift; sourceTree = "<group>"; };
 		B842229ACC883E51D9D9BEE6 /* Glasses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glasses.swift; sourceTree = "<group>"; };
-		BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Jarvis.entitlements; sourceTree = "<group>"; };
 		BD65447B9E4C38A85B4132FD /* JarvisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisApp.swift; sourceTree = "<group>"; };
 		BD96D204070BB751AB91F392 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		D758DDA5F42A49B6CB275DED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -79,7 +78,6 @@
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
 				B842229ACC883E51D9D9BEE6 /* Glasses.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
-				BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */,
 				BD65447B9E4C38A85B4132FD /* JarvisApp.swift */,
 				FD3C7DF95A35479AFEA667BC /* LiveLink.swift */,
 				BD96D204070BB751AB91F392 /* Pairing.swift */,
@@ -177,7 +175,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
-				CODE_SIGN_ENTITLEMENTS = Jarvis/Jarvis.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Jarvis/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -261,7 +258,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
-				CODE_SIGN_ENTITLEMENTS = Jarvis/Jarvis.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Jarvis/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

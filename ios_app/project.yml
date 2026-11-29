@@ -26,19 +26,17 @@ targets:
     dependencies:
       - package: MWDAT
         products: [MWDATCore, MWDATCamera, MWDATDisplay]
-    entitlements:
-      path: Jarvis/Jarvis.entitlements
-      properties:
-        # The glasses' camera streams over a Wi-Fi network the glasses host (Meta DAT SDK).
-        com.apple.developer.networking.HotspotConfiguration: true
-        com.apple.developer.networking.wifi-info: true
     info:
       path: Jarvis/Info.plist
       properties:
         CFBundleDisplayName: Jarvis
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral]
+        UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral, external-accessory]
+        # The glasses' camera over Bluetooth Classic (Meta DAT SDK's optional path), not the Wi-Fi
+        # network the glasses host: over Wi-Fi iOS asked to join the glasses' network on every
+        # look. Meta avoids this path for App Store apps (MFi review); this app is never submitted.
+        UISupportedExternalAccessoryProtocols: [com.meta.ar.wearable]
         # Meta AI calls the app back on this scheme after registration and permission prompts.
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
@@ -51,8 +49,6 @@ targets:
           ClientToken: ""
           TeamID: $(DEVELOPMENT_TEAM)
         NSBluetoothAlwaysUsageDescription: "Jarvis uses Bluetooth to reach your Meta glasses."
-        NSLocalNetworkUsageDescription: "Jarvis joins your glasses' Wi-Fi to take a photo when you ask him to look."
-        NSBonjourServices: [_bonjour._tcp]
         NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
         NSCameraUsageDescription: "When you ask Jarvis to look at something, he takes one photo with the camera."
         # Jarvis is plain HTTP on the tailnet (http://100.111.112.87:8080). Tailscale encrypts it

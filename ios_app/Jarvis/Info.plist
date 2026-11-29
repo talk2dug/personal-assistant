@@ -51,14 +51,8 @@
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Jarvis uses Bluetooth to reach your Meta glasses.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_bonjour._tcp</string>
-	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>When you ask Jarvis to look at something, he takes one photo with the camera.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Jarvis joins your glasses' Wi-Fi to take a photo when you ask him to look.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jarvis listens while a conversation is open, so you can talk to him.</string>
 	<key>UIBackgroundModes</key>
@@ -67,9 +61,14 @@
 		<string>processing</string>
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
+		<string>external-accessory</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>UISupportedExternalAccessoryProtocols</key>
+	<array>
+		<string>com.meta.ar.wearable</string>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

@@ -53,10 +53,8 @@ final class Navigator: NSObject, ObservableObject {
     private let manager = CLLocationManager()
     private let speech = AVSpeechSynthesizer()
     private var destination: MKMapItem?
-    private var stepIndex = 0
-    private var spokenFar = -1
-    private var spokenNear = -1
-    private var offRoute = 0
+    /// The turn-by-turn decisions for the current route (Guidance.swift).
+    private var guidance: Guidance?
     private var lastReroute = Date.distantPast
     private var lastLocation: CLLocation?
     private var arrived = false
@@ -110,7 +108,7 @@ final class Navigator: NSObject, ObservableObject {
         guard await calculate(from: here) else { return }
         active = true
         status = ""
-        let first = upcoming()?.instructions ?? ""
+        let first = guidance?.firstInstruction ?? ""
         say("Starting directions to \(destinationName). \(etaText.isEmpty ? "" : "Arriving \(etaText).") \(first)")
         update(here)
     }
@@ -188,10 +186,7 @@ final class Navigator: NSObject, ObservableObject {
                 return false
             }
             self.route = route
-            stepIndex = 0
-            spokenFar = -1
-            spokenNear = -1
-            offRoute = 0
+            guidance = Guidance(route)
             arrived = false
             return true
         } catch {
@@ -200,96 +195,51 @@ final class Navigator: NSObject, ObservableObject {
         }
     }
 
-    // MARK: following the route
-
-    /// The step whose maneuver comes next: the one after the step being driven.
-    private func upcoming() -> MKRoute.Step? {
-        guard let steps = route?.steps else { return nil }
-        var i = stepIndex + 1
-        while i < steps.count && steps[i].instructions.isEmpty { i += 1 }
-        return i < steps.count ? steps[i] : nil
-    }
+    // MARK: following the route (the decisions are in Guidance.swift)
 
     private func update(_ location: CLLocation) {
         lastLocation = location
-        guard active, let route, !arrived else { return }
-        let steps = route.steps
-
-        // Move on once a step's end (its maneuver point) is behind him. Look ahead a couple of
-        // steps, so a missed GPS fix at a short step doesn't strand the guidance.
-        var best = stepIndex
-        var bestGap = Double.infinity
-        for i in stepIndex..<min(stepIndex + 3, steps.count) {
-            let gap = Self.distance(from: location, to: steps[i].polyline)
-            if gap < bestGap - 5 { best = i; bestGap = gap }
-        }
-        if best != stepIndex { stepIndex = best }
-        let end = Self.endPoint(of: steps[stepIndex].polyline)
-        let toTurn = location.distance(from: end)
-        if toTurn < 20 && stepIndex < steps.count - 1 {
-            stepIndex += 1
-        }
-
-        // Off the route for a few fixes running: ask Apple Maps again (at most every 20 s).
-        if bestGap > 70 {
-            offRoute += 1
-            if offRoute >= 3 && Date().timeIntervalSince(lastReroute) > 20 {
-                lastReroute = Date()
-                say("Rerouting.")
-                Task {
-                    if await calculate(from: location) { update(location) }
-                }
-                return
-            }
-        } else {
-            offRoute = 0
-        }
-
-        let remaining = location.distance(from: Self.endPoint(of: steps[stepIndex].polyline))
-            + steps.dropFirst(stepIndex + 1).reduce(0) { $0 + $1.distance }
-        let eta = Date().addingTimeInterval(route.expectedTravelTime * remaining / max(route.distance, 1))
-        etaText = eta.formatted(date: .omitted, time: .shortened)
-
-        guard let next = upcoming() else {
-            // Last leg: the destination itself.
+        guard active, var guidance, !arrived else { return }
+        let result = guidance.update(MKMapPoint(location.coordinate), speed: location.speed)
+        self.guidance = guidance
+        switch result.state {
+        case .offRoute:
+            return
+        case .reroute:
+            guard Date().timeIntervalSince(lastReroute) > 20 else { return }
+            lastReroute = Date()
+            say("Rerouting.")
+            Task { if await calculate(from: location) { update(location) } }
+            return
+        case .arrived:
+            arrived = true
             instruction = "Arrive at \(destinationName)"
             arrowSymbol = "mappin.circle"
-            distanceText = Self.short(remaining)
-            if remaining < 40 {
-                arrived = true
-                say("You've arrived at \(destinationName).")
-                onCard?(true, card(), summary)
-                Task {
-                    try? await Task.sleep(for: .seconds(8))
-                    stop(quietly: true)
-                }
-            } else {
-                onCard?(true, remaining < 400 ? card() : nil, summary)
+            distanceText = Guidance.short(0)
+            say("You've arrived at \(destinationName).")
+            onCard?(true, card(), summary)
+            Task {
+                try? await Task.sleep(for: .seconds(8))
+                stop(quietly: true)
             }
             return
+        case .following:
+            break
         }
-
-        let index = steps.firstIndex(where: { $0 === next }) ?? stepIndex + 1
-        let distance = location.distance(from: Self.endPoint(of: steps[index - 1].polyline))
-        instruction = next.instructions
-        arrowSymbol = Self.symbol(for: next.instructions)
-        distanceText = Self.short(distance)
-
-        // Speak twice: well ahead (scaled to speed) and at the turn.
-        let speed = max(location.speed, 0)
-        let far = max(400, speed * 30)
-        let near = max(60, speed * 7)
-        if distance < far && distance > near + 150 && spokenFar != index {
-            spokenFar = index
-            say("In \(Self.spoken(distance)), \(next.instructions)")
+        if let route {
+            etaText = Date().addingTimeInterval(route.expectedTravelTime * result.remaining / max(guidance.track.total, 1))
+                .formatted(date: .omitted, time: .shortened)
         }
-        if distance <= near && spokenNear != index {
-            spokenNear = index
-            spokenFar = index
-            say(next.instructions)
+        if let step = result.nextStep {
+            instruction = guidance.instructions[step]
+            arrowSymbol = Self.symbol(for: instruction)
+        } else {
+            instruction = "Arrive at \(destinationName)"
+            arrowSymbol = "mappin.circle"
         }
-        // The card shows from a little before the first prompt until the turn.
-        onCard?(true, distance < max(600, speed * 40) ? card() : nil, summary)
+        distanceText = Guidance.short(result.toTurn)
+        if let line = result.say { say(line) }
+        onCard?(true, result.showCard ? card() : nil, summary)
     }
 
     private var summary: String {
@@ -317,51 +267,7 @@ final class Navigator: NSObject, ObservableObject {
         speech.speak(AVSpeechUtterance(string: text))
     }
 
-    // MARK: geometry and formatting
-
-    private static func endPoint(of line: MKPolyline) -> CLLocation {
-        let p = line.points()[max(line.pointCount - 1, 0)].coordinate
-        return CLLocation(latitude: p.latitude, longitude: p.longitude)
-    }
-
-    /// Metres from a fix to the nearest point of a polyline.
-    private static func distance(from location: CLLocation, to line: MKPolyline) -> Double {
-        let p = MKMapPoint(location.coordinate)
-        let pts = line.points()
-        guard line.pointCount > 1 else { return line.pointCount == 1 ? p.distance(to: pts[0]) : .infinity }
-        var best = Double.infinity
-        for i in 0..<(line.pointCount - 1) {
-            let a = pts[i], b = pts[i + 1]
-            let dx = b.x - a.x, dy = b.y - a.y
-            let len = dx * dx + dy * dy
-            let t = len == 0 ? 0 : max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len))
-            best = min(best, p.distance(to: MKMapPoint(x: a.x + t * dx, y: a.y + t * dy)))
-        }
-        return best
-    }
-
-    private static let shortFormatter: MKDistanceFormatter = {
-        let f = MKDistanceFormatter()
-        f.unitStyle = .abbreviated
-        f.units = .imperial
-        return f
-    }()
-
-    private static let fullFormatter: MKDistanceFormatter = {
-        let f = MKDistanceFormatter()
-        f.unitStyle = .full
-        f.units = .imperial
-        return f
-    }()
-
-    static func short(_ metres: Double) -> String { shortFormatter.string(fromDistance: metres) }
-
-    static func spoken(_ metres: Double) -> String {
-        let miles = metres / 1609.34
-        if miles >= 0.4 && miles < 0.6 { return "half a mile" }
-        if miles >= 0.2 && miles < 0.3 { return "a quarter mile" }
-        return fullFormatter.string(fromDistance: metres)
-    }
+    // MARK: the glasses' arrow
 
     /// An SF Symbol for Apple Maps' instruction text ("Turn right onto Broad St", "Take exit 12").
     static func symbol(for instruction: String) -> String {

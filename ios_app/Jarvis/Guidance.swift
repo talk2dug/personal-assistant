@@ -1,0 +1,249 @@
+import Foundation
+import MapKit
+
+// The turn-by-turn decisions, apart from the phone: no UIKit, no audio, no location manager.
+// Navigator feeds it fixes and acts on what comes back; ios_app/tools/drive_sim.swift replays
+// a drive along a real Apple Maps route through the same code on the Mac.
+//
+// Where he is is measured as distance driven along the route, and it only moves forward. The
+// first version picked "the step whose road is nearest" and moved on within 20 m of a turn.
+// On his first drive home (2026-11-29) that ran a turn ahead (near a corner the next road is
+// about as close as this one, and GPS lags a second at speed) and skipped the highway exit
+// (the ramp runs right alongside the highway). Now a turn is behind him only once he's 25 m
+// along the road after it, and distances are measured along the road.
+
+/// The route as one line, with how far along it each maneuver comes.
+struct Track {
+    private(set) var points: [MKMapPoint] = []
+    /// Metres along the route at each point.
+    private(set) var along: [Double] = []
+    /// Each step with an instruction, by where along the route its maneuver is.
+    private(set) var maneuvers: [(step: Int, at: Double)] = []
+    var total: Double { along.last ?? 0 }
+
+    init() {}
+
+    /// Step polylines and instructions, in route order (MKRoute.steps).
+    init(steps: [(line: MKPolyline, instructions: String)]) {
+        for (index, step) in steps.enumerated() {
+            let pts = step.line.points()
+            if index > 0 && !step.instructions.isEmpty { maneuvers.append((index, total)) }
+            for i in 0..<step.line.pointCount {
+                let p = pts[i]
+                if let last = points.last {
+                    let gap = last.distance(to: p)
+                    if gap < 0.5 { continue }       // a step starts where the last one ended
+                    along.append(total + gap)
+                } else {
+                    along.append(0)
+                }
+                points.append(p)
+            }
+        }
+    }
+
+    init(_ route: MKRoute) {
+        self.init(steps: route.steps.map { ($0.polyline, $0.instructions) })
+    }
+
+    /// The nearest point of the route between two distances along it: (metres along, metres off).
+    func project(_ p: MKMapPoint, from lo: Double, to hi: Double) -> (s: Double, off: Double)? {
+        guard points.count > 1 else { return nil }
+        var best: (s: Double, off: Double)?
+        for i in 0..<(points.count - 1) where along[i + 1] >= lo && along[i] <= hi {
+            let a = points[i], b = points[i + 1]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let len = dx * dx + dy * dy
+            let t = len == 0 ? 0 : max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len))
+            let off = p.distance(to: MKMapPoint(x: a.x + t * dx, y: a.y + t * dy))
+            if best == nil || off < best!.off {
+                best = (along[i] + t * (along[i + 1] - along[i]), off)
+            }
+        }
+        return best
+    }
+
+    /// The point `s` metres along the route (for the simulator).
+    func point(at s: Double) -> MKMapPoint {
+        guard let i = along.lastIndex(where: { $0 <= s }), i < points.count - 1 else { return points.last ?? MKMapPoint() }
+        let t = (s - along[i]) / max(along[i + 1] - along[i], 0.001)
+        return MKMapPoint(x: points[i].x + t * (points[i + 1].x - points[i].x),
+                          y: points[i].y + t * (points[i + 1].y - points[i].y))
+    }
+}
+
+/// What one GPS fix means for him.
+struct GuidanceUpdate {
+    enum State { case following, offRoute, reroute, arrived }
+    var state: State = .following
+    /// Something to say now.
+    var say: String?
+    /// The next maneuver's step index, or nil on the last leg.
+    var nextStep: Int?
+    /// Metres along the road to it (or to the destination on the last leg).
+    var toTurn: Double = 0
+    var remaining: Double = 0
+    /// Whether the glasses should show the turn card now.
+    var showCard = false
+}
+
+struct Guidance {
+    let track: Track
+    let instructions: [String]
+    /// Metres along the route he has driven: only ever moves forward.
+    private(set) var progress: Double?
+    // Which maneuvers have had each prompt (a "then" can cover two at once).
+    private var spokenEarly: Set<Int> = []
+    private var spokenFar: Set<Int> = []
+    private var spokenNear: Set<Int> = []
+    private var offRoute = 0
+    private var arrived = false
+
+    init(track: Track, instructions: [String]) {
+        self.track = track
+        self.instructions = instructions
+        // Turns right at the start are said in "Starting directions to..." (firstInstruction);
+        // don't say them again once he's already making them.
+        if let first = track.maneuvers.first, first.at < 50 {
+            spokenEarly.insert(first.step)
+            spokenFar.insert(first.step)
+            spokenNear.insert(first.step)
+            if track.maneuvers.count > 1, track.maneuvers[1].at - first.at < 60 {
+                spokenEarly.insert(track.maneuvers[1].step)     // said with it, as "..., then ..."
+                spokenFar.insert(track.maneuvers[1].step)
+                spokenNear.insert(track.maneuvers[1].step)
+            }
+        }
+    }
+
+    /// Two maneuvers this close together get one prompt: "turn left, then turn right".
+    static let thenGap = 150.0
+
+    /// The maneuver right after `step`, if it comes within thenGap of it.
+    private func followedClosely(_ step: Int) -> (step: Int, at: Double)? {
+        guard let i = track.maneuvers.firstIndex(where: { $0.step == step }), i + 1 < track.maneuvers.count else { return nil }
+        let (this, next) = (track.maneuvers[i], track.maneuvers[i + 1])
+        return next.at - this.at < Self.thenGap ? next : nil
+    }
+
+    private func withThen(_ text: String, after step: Int) -> String {
+        guard let then = followedClosely(step) else { return text }
+        let more = instructions[then.step]
+        return "\(text), then \(more.prefix(1).lowercased())\(more.dropFirst())"
+    }
+
+    init(_ route: MKRoute) {
+        self.init(track: Track(route), instructions: route.steps.map(\.instructions))
+    }
+
+    var firstInstruction: String {
+        track.maneuvers.first.map { withThen(instructions[$0.step], after: $0.step) } ?? ""
+    }
+
+    /// The next maneuver ahead of `driven`: a turn counts as behind him only once he's 25 m
+    /// along the road after it (GPS wobble nudges the measured position a few metres ahead).
+    func nextManeuver(after driven: Double) -> (step: Int, at: Double)? {
+        track.maneuvers.first { $0.at + 25 > driven }
+    }
+
+    mutating func update(_ here: MKMapPoint, speed rawSpeed: Double) -> GuidanceUpdate {
+        var out = GuidanceUpdate()
+        guard !arrived else { out.state = .arrived; return out }
+        let speed = max(rawSpeed, 0)
+
+        // Find him on the route: just ahead of where he was (a window sized to his speed), or
+        // anywhere ahead for the first fix and after a gap in the signal.
+        var hit: (s: Double, off: Double)?
+        if let progress {
+            hit = track.project(here, from: progress - 40, to: progress + max(250, speed * 6 + 150))
+        }
+        if hit == nil || hit!.off > 60 {
+            if let wide = track.project(here, from: progress ?? 0, to: track.total), wide.off < 40 {
+                hit = wide
+            }
+        }
+        guard let hit, hit.off <= 60 else {
+            offRoute += 1
+            out.state = offRoute >= 3 ? .reroute : .offRoute
+            if offRoute >= 3 { offRoute = 0 }
+            return out
+        }
+        offRoute = 0
+        // Forward only, and no faster than he could drive: a noisy fix can't leap him ahead.
+        let driven = progress.map { max($0, min(hit.s, $0 + speed * 2 + 15)) } ?? hit.s
+        progress = driven
+        // Where he'll be by the time a prompt is heard: GPS is a second behind, speech takes one.
+        let ahead = driven + speed * 1.5
+        out.remaining = max(track.total - driven, 0)
+
+        guard let next = nextManeuver(after: driven) else {
+            out.toTurn = out.remaining
+            if out.remaining < 40 {
+                arrived = true
+                out.state = .arrived
+                out.showCard = true
+            } else {
+                out.showCard = out.remaining < 400
+            }
+            return out
+        }
+
+        let text = instructions[next.step]
+        let distance = max(next.at - ahead, 0)
+        out.nextStep = next.step
+        out.toTurn = max(next.at - driven, 0)
+
+        // Up to three prompts: an early one at highway speed (an exit needs the lane change),
+        // one well ahead, and one at the turn. Each scales with speed.
+        let early = 2_000.0
+        let far = max(400, speed * 35)
+        let near = max(70, speed * 8)
+        if speed > 20 && distance < early && distance > far + 400 && !spokenEarly.contains(next.step) {
+            spokenEarly.insert(next.step)
+            out.say = "In \(Self.spoken(distance)), \(text)"
+        } else if distance < far && distance > near + 150 && !spokenFar.contains(next.step) {
+            spokenFar.insert(next.step)
+            spokenEarly.insert(next.step)
+            out.say = "In \(Self.spoken(distance)), \(text)"
+        } else if distance <= near && !spokenNear.contains(next.step) {
+            spokenNear.insert(next.step)
+            spokenFar.insert(next.step)
+            spokenEarly.insert(next.step)
+            out.say = withThen(text, after: next.step)
+            if let then = followedClosely(next.step), then.at - next.at < near {
+                // Too close for a prompt of its own: the "then" was it.
+                spokenEarly.insert(then.step)
+                spokenFar.insert(then.step)
+                spokenNear.insert(then.step)
+            }
+        }
+        // The card shows from a little before the first prompt until the turn is behind him.
+        out.showCard = distance < max(600, speed * 45)
+        return out
+    }
+
+    // MARK: formatting
+
+    private static let shortFormatter: MKDistanceFormatter = {
+        let f = MKDistanceFormatter()
+        f.unitStyle = .abbreviated
+        f.units = .imperial
+        return f
+    }()
+
+    private static let fullFormatter: MKDistanceFormatter = {
+        let f = MKDistanceFormatter()
+        f.unitStyle = .full
+        f.units = .imperial
+        return f
+    }()
+
+    static func short(_ metres: Double) -> String { shortFormatter.string(fromDistance: metres) }
+
+    static func spoken(_ metres: Double) -> String {
+        let miles = metres / 1609.34
+        if miles >= 0.4 && miles < 0.6 { return "half a mile" }
+        if miles >= 0.2 && miles < 0.3 { return "a quarter mile" }
+        return fullFormatter.string(fromDistance: metres)
+    }
+}

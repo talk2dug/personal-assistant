@@ -20,6 +20,7 @@
 		82331B5C42E88CD160FEBE06 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8C9A007C87F3CF88454189 /* Views.swift */; };
 		96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3C7DF95A35479AFEA667BC /* LiveLink.swift */; };
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
+		B3697B4429963BD326483EA8 /* Guidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */; };
 		DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 8F674BA459C0283016D72F51 /* MWDATCamera */; };
 		EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD96D204070BB751AB91F392 /* Pairing.swift */; };
 		EB07CD704A3568F27DD4D901 /* MWDATInputs in Frameworks */ = {isa = PBXBuildFile; productRef = B331DFF8463A6BA0C218CFEB /* MWDATInputs */; };
@@ -41,6 +42,7 @@
 		BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Jarvis.entitlements; sourceTree = "<group>"; };
 		BD65447B9E4C38A85B4132FD /* JarvisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisApp.swift; sourceTree = "<group>"; };
 		BD96D204070BB751AB91F392 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
+		CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Guidance.swift; sourceTree = "<group>"; };
 		D758DDA5F42A49B6CB275DED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DE8C9A007C87F3CF88454189 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
 		F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -87,6 +89,7 @@
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
 				A853BFE049F9ED26231892C8 /* DriveView.swift */,
 				B842229ACC883E51D9D9BEE6 /* Glasses.swift */,
+				CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
 				BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */,
 				BD65447B9E4C38A85B4132FD /* JarvisApp.swift */,
@@ -174,6 +177,7 @@
 				EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */,
 				250F3CDEDAC9B3E2CD64A554 /* DriveView.swift in Sources */,
 				241C874855B0285B19D98501 /* Glasses.swift in Sources */,
+				B3697B4429963BD326483EA8 /* Guidance.swift in Sources */,
 				5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */,
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,
 				3015D2747EDF12DC6AAE3441 /* Navigation.swift in Sources */,

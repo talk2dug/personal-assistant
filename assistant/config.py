@@ -351,6 +351,11 @@ class Config:
     orpheus_url: str | None = None
     orpheus_voice: str = "dan"
     orpheus_timeout_seconds: float = 30.0
+    # Push to the Jarvis iPhone app (core/apns.py). The .p8 key stays outside the synced repo.
+    apns_key_path: str | None = None
+    apns_key_id: str | None = None
+    apns_team_id: str | None = None
+    apns_topic: str = "com.talk2dug.jarvis"
     # How often to keep the natural voice warm. Cold, its first reply takes ~7.4s against
     # ~1s warm, and it goes cold precisely when he has not spoken to Jarvis for a while.
     orpheus_keepalive_seconds: int = 420
@@ -583,6 +588,10 @@ def load_config(path: str = "config.json") -> Config:
         orpheus_url=data.get("orpheus_url"),
         orpheus_voice=data.get("orpheus_voice", "dan"),
         orpheus_timeout_seconds=data.get("orpheus_timeout_seconds", 30.0),
+        apns_key_path=data.get("apns_key_path"),
+        apns_key_id=data.get("apns_key_id"),
+        apns_team_id=data.get("apns_team_id"),
+        apns_topic=data.get("apns_topic", "com.talk2dug.jarvis"),
         orpheus_keepalive_seconds=data.get("orpheus_keepalive_seconds", 420),
         generated_media_path=data.get("generated_media_path", "generated"),
         business_agents_enabled=data.get("business_agents_enabled", False),

@@ -139,6 +139,18 @@ def build_notifier(cfg, telegram_notify, home_assistant=None):
     def notify(chat_id, text):
         policy = db.get_setting(cfg.db_path, NOTIFY_POLICY_KEY, DEFAULT_NOTIFY_POLICY)
 
+        # The iPhone app gets every notification as a push (and the glasses show it when
+        # Meta AI mirrors the app), on top of the policy below -- except 'telegram', which
+        # asks for Telegram alone. 'app' is push only, with the usual text as the fallback
+        # when no phone took it. core/apns.py never raises.
+        if policy != "telegram":
+            from . import apns
+            pushed = apns.push(cfg, text)
+            if policy == "app":
+                if pushed:
+                    return
+                policy = DEFAULT_NOTIFY_POLICY
+
         # Text first. Jack asked for this directly -- the Home Assistant push he had before
         # could not be opened and truncated the message, which for a reminder is the whole
         # content. 'auto' means SMS too: there is no presence question to answer any more,

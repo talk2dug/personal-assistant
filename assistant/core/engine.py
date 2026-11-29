@@ -901,12 +901,15 @@ HOME_ASSISTANT_TOOLS = [
                 "'auto' (the default) and 'sms' both send a text message, which is what he "
                 "asked for: the Home Assistant push could not be opened and truncated the "
                 "message. 'phone' uses the Home Assistant push instead; 'telegram' never "
-                "leaves Telegram; 'both' sends a text AND the push."
+                "leaves Telegram; 'both' sends a text AND the push. The Jarvis iPhone app gets every "
+                "notification as a push on top of any policy but 'telegram'; 'app' means the "
+                "iPhone app's push alone (a text only if no phone took it) -- for 'stop texting "
+                "me, just use the app'."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "policy": {"type": "string", "enum": ["auto", "sms", "phone", "telegram", "both"]},
+                    "policy": {"type": "string", "enum": ["auto", "sms", "phone", "telegram", "both", "app"]},
                 },
                 "required": ["policy"],
             },

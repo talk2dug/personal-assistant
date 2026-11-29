@@ -33,6 +33,9 @@ final class Glasses: ObservableObject {
     var onTalk: (() -> Void)?
     /// The display's End button while directions run.
     var onEndDirections: (() -> Void)?
+    /// A faster-route offer's Take it / Keep buttons.
+    var onTakeFaster: (() -> Void)?
+    var onKeepRoute: (() -> Void)?
 
     private let wearables = Wearables.shared
     private var session: DeviceSession?
@@ -256,6 +259,12 @@ final class Glasses: ObservableObject {
     private var navigating = false
     private var navCard: NavCard?
     private var navSummary = ""
+    private var offerText: String?
+
+    func showOffer(_ text: String?) {
+        offerText = text
+        render()
+    }
 
     func showNavigation(active: Bool, card: NavCard?, summary: String) {
         navigating = active
@@ -272,6 +281,8 @@ final class Glasses: ObservableObject {
         let view: FlexBox?
         if let nav = navCard {
             view = turnCard(nav, talking: card.talking)
+        } else if navigating, let offer = offerText {
+            view = offerCard(offer)
         } else if navigating && !card.talking {
             // Between turns: one quiet line, and the buttons he needs (2026-11-29: with a blank
             // display there was nothing to press to talk to Jarvis or end the directions).
@@ -344,6 +355,23 @@ final class Glasses: ObservableObject {
             navButtons(talking: talking)
         }
         .padding(20)
+        .background(.card)
+    }
+
+    private func offerCard(_ text: String) -> FlexBox {
+        let take = onTakeFaster, keep = onKeepRoute
+        return FlexBox(direction: .column, spacing: 8) {
+            Text("Faster route", style: .heading)
+            Text(Self.clip(text, 60), style: .body)
+            ButtonGroup {
+                Button(label: "Take it", style: .primary, iconName: .checkmark,
+                       onClick: { Task { @MainActor in take?() } })
+                    .actionRole(.primary)
+                Button(label: "Keep", style: .secondary, iconName: nil,
+                       onClick: { Task { @MainActor in keep?() } })
+            }
+        }
+        .padding(18)
         .background(.card)
     }
 

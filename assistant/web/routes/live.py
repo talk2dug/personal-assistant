@@ -74,7 +74,8 @@ _VIEWING = {
                "mats, media, rover) do nothing here -- don't run them. Turn-by-turn driving "
                "directions do work: headset_command navigate with the destination as arg (a place "
                "name or address; the phone finds it with Apple Maps near him) starts them, "
-               "navigate_stop ends them. When a question is about "
+               "navigate_stop ends them; when the phone offers a faster route in traffic, "
+               "navigate_faster takes it and navigate_keep turns it down. When a question is about "
                "something in front of him, a photo from the phone's back camera is attached"),
     # The same app paired with his Meta Ray-Ban Display glasses: voice in his ear, the camera
     # on his face, a small display.
@@ -85,8 +86,9 @@ _VIEWING = {
                 "nothing here -- don't run them. Turn-by-turn driving directions do work, spoken in "
                 "his ear with the next turn on the display: headset_command navigate with the "
                 "destination as arg (a place name or address; the phone finds it with Apple Maps "
-                "near him) starts them, navigate_stop ends them. When a question is about something "
-                "in front of him, a photo from the glasses' camera is attached"),
+                "near him) starts them, navigate_stop ends them; when the phone offers a faster "
+                "route in traffic, navigate_faster takes it and navigate_keep turns it down. When a "
+                "question is about something in front of him, a photo from the glasses' camera is attached"),
 }
 
 

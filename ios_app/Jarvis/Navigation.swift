@@ -44,11 +44,15 @@ final class Navigator: NSObject, ObservableObject {
     @Published private(set) var arrowSymbol = "arrow.up"
     @Published private(set) var status = ""
     @Published private(set) var places: [SavedPlace] = []
+    /// A faster route Apple Maps found in traffic, waiting for his yes ("Take it").
+    @Published private(set) var offer: FasterRoute?
 
     /// The glasses: (directions running, the turn card or nil, a one-line summary).
     var onCard: ((Bool, NavCard?, String) -> Void)?
     /// True while the live conversation owns the audio session (VoiceAudio).
     var audioBusy: () -> Bool = { false }
+    /// The glasses: a faster-route offer to show with Take it / Keep, or nil to clear it.
+    var onOffer: ((String?) -> Void)?
 
     private let manager = CLLocationManager()
     private let speech = AVSpeechSynthesizer()
@@ -59,6 +63,11 @@ final class Navigator: NSObject, ObservableObject {
     private var lastLocation: CLLocation?
     private var arrived = false
     private var sessionMine = false
+    private var trafficTask: Task<Void, Never>?
+    private var nearTurn = false
+    /// After "Keep": stay quiet unless something saves this much more than what he turned down.
+    private var declinedSaving: TimeInterval?
+    private var declinedAt = Date.distantPast
 
     override init() {
         super.init()
@@ -108,6 +117,7 @@ final class Navigator: NSObject, ObservableObject {
         guard await calculate(from: here) else { return }
         active = true
         status = ""
+        startTrafficChecks()
         let first = guidance?.firstInstruction ?? ""
         say("Starting directions to \(destinationName). \(etaText.isEmpty ? "" : "Arriving \(etaText).") \(first)")
         update(here)
@@ -154,6 +164,10 @@ final class Navigator: NSObject, ObservableObject {
 
     func stop(quietly: Bool = false) {
         let wasActive = active
+        trafficTask?.cancel()
+        trafficTask = nil
+        clearOffer()
+        declinedSaving = nil
         manager.stopUpdatingLocation()
         manager.allowsBackgroundLocationUpdates = false
         active = false
@@ -239,7 +253,112 @@ final class Navigator: NSObject, ObservableObject {
         }
         distanceText = Guidance.short(result.toTurn)
         if let line = result.say { say(line) }
+        nearTurn = result.showCard
         onCard?(true, result.showCard ? card() : nil, summary)
+    }
+
+    // MARK: faster routes in traffic
+    //
+    // What he'd use Waze for (2026-11-29): Waze has no public API, but Apple Maps' routes are
+    // traffic-aware. Every few minutes, ask again from where he is, find which answer is the
+    // road he's already on (today's traffic time for it), and offer an alternative that saves
+    // at least 5 minutes. Never near a turn; an unanswered offer lapses.
+
+    struct FasterRoute {
+        let route: MKRoute
+        let saves: TimeInterval
+        var minutes: Int { Int((saves / 60).rounded()) }
+        var via: String { route.name.isEmpty ? "" : " via \(route.name)" }
+    }
+
+    static let checkEvery: Duration = .seconds(180)
+    static let minimumSaving: TimeInterval = 300
+
+    private func startTrafficChecks() {
+        trafficTask?.cancel()
+        trafficTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Navigator.checkEvery)
+                guard let self, !Task.isCancelled, self.active else { return }
+                await self.checkTraffic()
+            }
+        }
+    }
+
+    func checkTraffic() async {
+        guard active, !arrived, !nearTurn, offer == nil, let destination, let guidance,
+              let driven = guidance.progress else { return }
+        let request = MKDirections.Request()
+        request.source = MKMapItem.forCurrentLocation()
+        request.destination = destination
+        request.transportType = .automobile
+        request.requestsAlternateRoutes = true
+        guard let routes = try? await MKDirections(request: request).calculate().routes, !routes.isEmpty else { return }
+
+        // The road still ahead of him on his current route, every ~200 m.
+        let track = guidance.track
+        let samples = stride(from: driven, to: track.total, by: 200).map { track.point(at: $0) }
+        guard samples.count >= 3 else { return }        // nearly there: not worth a change
+        var current: TimeInterval?
+        var others: [MKRoute] = []
+        for candidate in routes {
+            // His own road scores 100% (the samples come from its geometry); a real alternative
+            // can share most of it (I-64 vs the Turnpike from the airport: 85%), so the bar is high.
+            if Self.overlap(samples, candidate.polyline) >= 0.95 {
+                current = min(current ?? .infinity, candidate.expectedTravelTime)
+            } else {
+                others.append(candidate)
+            }
+        }
+        // Without today's time for his own road, compare with the original estimate, and ask for more.
+        let baseline = current ?? (route.map { $0.expectedTravelTime * (track.total - driven) / max(track.total, 1) } ?? 0)
+        let needed = current == nil ? Self.minimumSaving + 180 : Self.minimumSaving
+        guard let best = others.min(by: { $0.expectedTravelTime < $1.expectedTravelTime }) else { return }
+        let saves = baseline - best.expectedTravelTime
+        guard saves >= needed, saves >= baseline * 0.1 else { return }
+        if let declined = declinedSaving, Date().timeIntervalSince(declinedAt) < 900, saves < declined + 180 { return }
+
+        let found = FasterRoute(route: best, saves: saves)
+        offer = found
+        print("[nav] faster route\(found.via): saves \(found.minutes) min")
+        say("Traffic ahead. There's a faster route\(found.via) that saves \(found.minutes) minutes. Take it?")
+        onOffer?("Saves \(found.minutes) min\(found.via)")
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(90))
+            if let self, self.offer?.route === found.route { self.clearOffer() }
+        }
+    }
+
+    /// "Take it": switch to the offered route.
+    func takeFaster() {
+        guard let found = offer else { return }
+        clearOffer()
+        route = found.route
+        guidance = Guidance(found.route)
+        say("Switched. That saves about \(found.minutes) minutes.")
+        if let here = lastLocation { update(here) }
+    }
+
+    /// "Keep my route".
+    func keepRoute() {
+        guard let found = offer else { return }
+        declinedSaving = found.saves
+        declinedAt = Date()
+        clearOffer()
+        say("Okay, staying on this route.")
+    }
+
+    private func clearOffer() {
+        guard offer != nil else { return }
+        offer = nil
+        onOffer?(nil)
+    }
+
+    /// The share of `samples` lying on `line` (within 50 m).
+    private static func overlap(_ samples: [MKMapPoint], _ line: MKPolyline) -> Double {
+        let other = Track(steps: [(line, "")])
+        let on = samples.filter { (other.project($0, from: 0, to: other.total)?.off ?? .infinity) < 50 }
+        return Double(on.count) / Double(max(samples.count, 1))
     }
 
     private var summary: String {

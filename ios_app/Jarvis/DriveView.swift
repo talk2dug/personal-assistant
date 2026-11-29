@@ -47,6 +47,17 @@ struct DriveView: View {
 
     private var turnPanel: some View {
         VStack(spacing: 10) {
+            if let offer = navigator.offer {
+                HStack {
+                    Image(systemName: "bolt.car")
+                    Text("Faster route\(offer.via): saves \(offer.minutes) min").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button("Keep") { navigator.keepRoute() }
+                    Button("Take it") { navigator.takeFaster() }.buttonStyle(.borderedProminent)
+                }
+                .padding(10)
+                .background(Color.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
+            }
             HStack(spacing: 16) {
                 Image(systemName: navigator.arrowSymbol)
                     .font(.system(size: 44, weight: .bold))

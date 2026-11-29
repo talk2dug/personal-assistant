@@ -95,6 +95,9 @@ final class AppModel: ObservableObject {
             self?.glasses.showNavigation(active: active, card: card, summary: summary)
         }
         glasses.onEndDirections = { [weak self] in self?.navigator.stop() }
+        navigator.onOffer = { [weak self] text in self?.glasses.showOffer(text) }
+        glasses.onTakeFaster = { [weak self] in self?.navigator.takeFaster() }
+        glasses.onKeepRoute = { [weak self] in self?.navigator.keepRoute() }
         navigator.audioBusy = { [weak self] in self?.audio.isRunning ?? false }
         PushDelegate.onOpen = { [weak self] body in self?.note("🔔 \(body)") }
         if Settings.token != nil { connect() }
@@ -282,6 +285,10 @@ final class AppModel: ObservableObject {
                 Task { await navigator.start(place) }
             } else if name == "navigate_stop" {
                 navigator.stop()
+            } else if name == "navigate_faster" {
+                navigator.takeFaster()
+            } else if name == "navigate_keep" {
+                navigator.keepRoute()
             }
         case "stop_audio":
             audio.stopPlayback()

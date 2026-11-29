@@ -458,6 +458,12 @@ def test_a_look_with_no_frame_tells_the_brain_it_cant_see(monkeypatch):
     ("Take me home", "navigate:home"),
     ("let's head home jarvis", "navigate:home"),
     ("take me to work", "navigate:work"),
+    ("take it", "navigate_faster"),
+    ("yes, take the faster route", "navigate_faster"),
+    ("switch routes", "navigate_faster"),
+    ("keep my route", "navigate_keep"),
+    ("no thanks", "navigate_keep"),
+    ("take it easy on the turns", None),
     ("cancel the directions", "navigate_stop"),
     ("what's the weather", None),
 ])

@@ -402,6 +402,14 @@ PHONE_COMMANDS = [
     ("navigate_stop",
      r"(?:stop|end|cancel|turn off|quit) (?:the )?(?:navigation|navigating|directions|route)",
      "Directions off, sir."),
+    # The phone's faster-route offer in traffic (Navigation.swift): "...saves 6 minutes. Take it?"
+    ("navigate_faster",
+     r"(?:yes )?(?:take|use|switch to|go with) (?:it|that|that one|the faster (?:route|one|way)|the new route)"
+     r"|switch routes|(?:yes )?faster route",
+     "Switching, sir."),
+    ("navigate_keep",
+     r"(?:no )?(?:keep|stay on|stick with) (?:my|the|this) (?:current )?(?:route|way)|no thanks",
+     "Staying on this route, sir."),
 ]
 _PHONE_RES = [(name, re.compile(rf"^(?:(?:{_CMD_FILLERS}) )*(?:{pattern})(?: (?:{_CMD_FILLERS}))*$"), reply)
               for name, pattern, reply in PHONE_COMMANDS]

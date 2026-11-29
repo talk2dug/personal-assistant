@@ -55,7 +55,10 @@ targets:
           TeamID: $(DEVELOPMENT_TEAM)
         NSBluetoothAlwaysUsageDescription: "Jarvis uses Bluetooth to reach your Meta glasses."
         NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
-        NSCameraUsageDescription: "When you ask Jarvis to look at something, he takes one photo with the camera."
+        NSCameraUsageDescription: "Jarvis uses the camera when you ask him to look at something, and for LiDAR scans of rooms, areas and objects."
+        # Scans (Documents/Scans) show up in the Files app, so an STL can go straight to the slicer.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         # Jarvis is plain HTTP on the tailnet (http://100.111.112.87:8080). Tailscale encrypts it
         # end to end; ATS can't make an exception for a bare IP, so loads are allowed.
         NSAppTransportSecurity:

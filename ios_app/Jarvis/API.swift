@@ -24,6 +24,26 @@ enum API {
         try await send(path, method: "POST", body: body)
     }
 
+    @discardableResult
+    static func delete(_ path: String) async throws -> Data {
+        try await send(path, method: "DELETE", body: nil)
+    }
+
+    /// Streams a file as the raw request body (LiDAR meshes can be hundreds of MB).
+    static func upload(_ path: String, file: URL) async throws {
+        guard let base = Settings.baseURL, let token = Settings.token else { throw Failure.notPaired }
+        var request = URLRequest(url: base.appending(path: path), timeoutInterval: 600)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            throw Failure.status(code, detail ?? "")
+        }
+    }
+
     /// A URL that carries the token in the query, for images (AsyncImage can't set headers).
     static func mediaURL(_ path: String) -> URL? {
         guard let base = Settings.baseURL, let token = Settings.token,

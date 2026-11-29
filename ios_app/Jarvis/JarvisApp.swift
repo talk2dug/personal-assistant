@@ -37,6 +37,7 @@ struct RootView: View {
                 Tab("Drive", systemImage: "car") { DriveView(navigator: model.navigator) }
                 Tab("Home", systemImage: "house") { HomeView() }
                 Tab("Printers", systemImage: "printer") { PrintersView() }
+                Tab("Scan", systemImage: "camera.metering.matrix") { ScanView() }
             }
             .environmentObject(boardModel)
             .task {

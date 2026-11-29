@@ -91,7 +91,10 @@ final class AppModel: ObservableObject {
         }
         audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
         glasses.onTalk = { [weak self] in self?.toggleConversation() }
-        navigator.onCard = { [weak self] active, card in self?.glasses.showNavigation(active: active, card: card) }
+        navigator.onCard = { [weak self] active, card, summary in
+            self?.glasses.showNavigation(active: active, card: card, summary: summary)
+        }
+        glasses.onEndDirections = { [weak self] in self?.navigator.stop() }
         navigator.audioBusy = { [weak self] in self?.audio.isRunning ?? false }
         PushDelegate.onOpen = { [weak self] body in self?.note("🔔 \(body)") }
         if Settings.token != nil { connect() }

@@ -3,6 +3,16 @@ import CoreLocation
 import MapKit
 import UIKit
 
+/// One of Jarvis's saved places (assistant/core/db.py places; /api/schedule/places): the
+/// same ones he uses to notice arriving and leaving. Apple doesn't let apps read Apple Maps'
+/// own favourites, so "home" comes from here.
+struct SavedPlace: Decodable, Identifiable, Hashable {
+    let id: Int
+    let name: String
+    let latitude: Double
+    let longitude: Double
+}
+
 /// What the glasses show as a turn comes up (Glasses.turnCard).
 struct NavCard {
     let arrow: UIImage?
@@ -33,9 +43,10 @@ final class Navigator: NSObject, ObservableObject {
     @Published private(set) var etaText = ""
     @Published private(set) var arrowSymbol = "arrow.up"
     @Published private(set) var status = ""
+    @Published private(set) var places: [SavedPlace] = []
 
-    /// The glasses: (directions running, the turn card or nil).
-    var onCard: ((Bool, NavCard?) -> Void)?
+    /// The glasses: (directions running, the turn card or nil, a one-line summary).
+    var onCard: ((Bool, NavCard?, String) -> Void)?
     /// True while the live conversation owns the audio session (VoiceAudio).
     var audioBusy: () -> Bool = { false }
 
@@ -78,21 +89,69 @@ final class Navigator: NSObject, ObservableObject {
             fail("I can't find where you are. Is Location on for Jarvis?")
             return
         }
-        let search = MKLocalSearch.Request()
-        search.naturalLanguageQuery = query
-        search.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
-        guard let item = try? await MKLocalSearch(request: search).start().mapItems.first else {
-            fail("I couldn't find \(query).")
-            return
+        if places.isEmpty { await loadPlaces() }
+        if let saved = savedPlace(matching: query) {
+            // His own place: straight to its coordinates, no search.
+            let item = MKMapItem(location: CLLocation(latitude: saved.latitude, longitude: saved.longitude), address: nil)
+            item.name = saved.name
+            destination = item
+            destinationName = saved.name
+        } else {
+            let search = MKLocalSearch.Request()
+            search.naturalLanguageQuery = query
+            search.region = MKCoordinateRegion(center: here.coordinate, latitudinalMeters: 80_000, longitudinalMeters: 80_000)
+            guard let item = try? await MKLocalSearch(request: search).start().mapItems.first else {
+                fail("I couldn't find \(query).")
+                return
+            }
+            destination = item
+            destinationName = item.name ?? query
         }
-        destination = item
-        destinationName = item.name ?? query
         guard await calculate(from: here) else { return }
         active = true
         status = ""
         let first = upcoming()?.instructions ?? ""
         say("Starting directions to \(destinationName). \(etaText.isEmpty ? "" : "Arriving \(etaText).") \(first)")
         update(here)
+    }
+
+    // MARK: saved places
+
+    func loadPlaces() async {
+        do {
+            places = try await API.get("/api/schedule/places", as: [SavedPlace].self)
+        } catch {
+            print("[nav] couldn't load saved places: \(error)")
+        }
+    }
+
+    /// "home", "my house", "the office", "mom's": a saved place by name, loosely.
+    func savedPlace(matching query: String) -> SavedPlace? {
+        var q = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        for prefix in ["my ", "the "] where q.hasPrefix(prefix) { q.removeFirst(prefix.count) }
+        let aliases = ["house": "home", "place": "home", "apartment": "home", "office": "work", "job": "work"]
+        let wanted = [q, aliases[q]].compactMap { $0 }
+        if let exact = places.first(where: { wanted.contains($0.name.lowercased()) }) { return exact }
+        // "work" finds a place named "Work - Acme"; "home" finds "Home (apartment)".
+        return places.first { p in wanted.contains { p.name.lowercased().hasPrefix($0) } }
+    }
+
+    /// Save where the phone is now as a named place (Jarvis uses it for arrive/leave too).
+    func saveHere(as name: String) async -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "Give it a name." }
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        manager.requestLocation()
+        for _ in 0..<20 where manager.location == nil { try? await Task.sleep(for: .milliseconds(250)) }
+        guard let here = manager.location else { return "I can't find where you are." }
+        do {
+            try await API.post("/api/schedule/places", ["name": name, "latitude": here.coordinate.latitude,
+                                                       "longitude": here.coordinate.longitude])
+            await loadPlaces()
+            return "Saved \(name)."
+        } catch {
+            return "Couldn't save it: \(error.localizedDescription)"
+        }
     }
 
     func stop(quietly: Bool = false) {
@@ -106,7 +165,7 @@ final class Navigator: NSObject, ObservableObject {
         distanceText = ""
         etaText = ""
         status = ""
-        onCard?(false, nil)
+        onCard?(false, nil, "")
         if wasActive && !quietly { say("Directions off.") }
     }
 
@@ -199,13 +258,13 @@ final class Navigator: NSObject, ObservableObject {
             if remaining < 40 {
                 arrived = true
                 say("You've arrived at \(destinationName).")
-                onCard?(true, card())
+                onCard?(true, card(), summary)
                 Task {
                     try? await Task.sleep(for: .seconds(8))
                     stop(quietly: true)
                 }
             } else {
-                onCard?(true, remaining < 400 ? card() : nil)
+                onCard?(true, remaining < 400 ? card() : nil, summary)
             }
             return
         }
@@ -230,7 +289,11 @@ final class Navigator: NSObject, ObservableObject {
             say(next.instructions)
         }
         // The card shows from a little before the first prompt until the turn.
-        onCard?(true, distance < max(600, speed * 40) ? card() : nil)
+        onCard?(true, distance < max(600, speed * 40) ? card() : nil, summary)
+    }
+
+    private var summary: String {
+        etaText.isEmpty ? "To \(destinationName)" : "To \(destinationName) · arrive \(etaText)"
     }
 
     private func card() -> NavCard {

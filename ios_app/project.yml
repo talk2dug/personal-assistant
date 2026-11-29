@@ -25,7 +25,7 @@ targets:
       - path: Jarvis
     dependencies:
       - package: MWDAT
-        products: [MWDATCore, MWDATCamera, MWDATDisplay]
+        products: [MWDATCore, MWDATCamera, MWDATDisplay, MWDATInputs]
     entitlements:
       path: Jarvis/Jarvis.entitlements
       properties:

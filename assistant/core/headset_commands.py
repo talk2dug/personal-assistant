@@ -19,7 +19,7 @@ _queued: dict[int, list[str]] = {}
 
 # The Quest's commands, then the iPhone app's (navigate / navigate_stop): every live client
 # gets whatever is queued and ignores the names that aren't its own.
-NAMES = [name for name, _, _ in _COMMAND_RES + _PHONE_RES]
+NAMES = list(dict.fromkeys(name for name, _, _ in _COMMAND_RES + _PHONE_RES))
 # The ones whose spoken form carries a value ("set up the BUILD mat", "navigate to HOME DEPOT").
 TAKES_ARG = {name for name, regex, _ in _COMMAND_RES + _PHONE_RES if regex.groups}
 

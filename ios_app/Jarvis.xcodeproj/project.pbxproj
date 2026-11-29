@@ -22,6 +22,7 @@
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
 		DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 8F674BA459C0283016D72F51 /* MWDATCamera */; };
 		EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD96D204070BB751AB91F392 /* Pairing.swift */; };
+		EB07CD704A3568F27DD4D901 /* MWDATInputs in Frameworks */ = {isa = PBXBuildFile; productRef = B331DFF8463A6BA0C218CFEB /* MWDATInputs */; };
 		EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949FBCF46D93A77A62D3216F /* CameraGrabber.swift */; };
 		F8E9590D40A0B88DD4FD712D /* MWDATDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = 8139BFBCB8F4CF491FA56924 /* MWDATDisplay */; };
 /* End PBXBuildFile section */
@@ -54,6 +55,7 @@
 				07E7F32B3857ED215DE59FBE /* MWDATCore in Frameworks */,
 				DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */,
 				F8E9590D40A0B88DD4FD712D /* MWDATDisplay in Frameworks */,
+				EB07CD704A3568F27DD4D901 /* MWDATInputs in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -118,6 +120,7 @@
 				BB569DD831FF35C7FD86E8EA /* MWDATCore */,
 				8F674BA459C0283016D72F51 /* MWDATCamera */,
 				8139BFBCB8F4CF491FA56924 /* MWDATDisplay */,
+				B331DFF8463A6BA0C218CFEB /* MWDATInputs */,
 			);
 			productName = Jarvis;
 			productReference = F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */;
@@ -390,6 +393,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
 			productName = MWDATCamera;
+		};
+		B331DFF8463A6BA0C218CFEB /* MWDATInputs */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATInputs;
 		};
 		BB569DD831FF35C7FD86E8EA /* MWDATCore */ = {
 			isa = XCSwiftPackageProductDependency;

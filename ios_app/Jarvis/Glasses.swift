@@ -2,6 +2,7 @@ import Foundation
 import MWDATCamera
 import MWDATCore
 import MWDATDisplay
+import MWDATInputs
 import UIKit
 
 // No SwiftUI in this file: the Display DSL's Text/Button/Image would clash with it.
@@ -30,6 +31,8 @@ final class Glasses: ObservableObject {
 
     /// The display's Talk / Done button.
     var onTalk: (() -> Void)?
+    /// The display's End button while directions run.
+    var onEndDirections: (() -> Void)?
 
     private let wearables = Wearables.shared
     private var session: DeviceSession?
@@ -152,6 +155,7 @@ final class Glasses: ObservableObject {
             hasDisplay = wearables.deviceForIdentifier(deviceId)?.supportsDisplay() ?? false
             status = hasDisplay ? "Connected" : "Connected (no display on these glasses)"
             if hasDisplay { startDisplay(on: session) }
+            startGestures(on: session)
         } catch DeviceSessionError.datAppOnTheGlassesUpdateRequired {
             status = "The glasses need an app update. Opening Meta AI…"
             try? await wearables.openDATGlassesAppUpdate()
@@ -168,7 +172,48 @@ final class Glasses: ObservableObject {
         sessionEnded()
     }
 
+    // MARK: gestures (Neural Band, MWDATInputs: experimental)
+
+    private var gestureTask: Task<Void, Never>?
+    private var gestureErrorToken: AnyListenerToken?
+    @Published private(set) var gestures = "Off"
+
+    /// Thumb swipe up on the Neural Band = Talk / Done, from anywhere, no button needed. A pinch
+    /// is left to the display's own buttons (the highlighted one, Talk by default). Meta may
+    /// want Inputs approved for the app in its developer center; if so this fails and the
+    /// display buttons are the way in.
+    private func startGestures(on session: DeviceSession) {
+        do {
+            guard let inputs = try session.addInputs(configuration: InputsConfiguration(consumeBack: false)) else {
+                gestures = "Unavailable"
+                return
+            }
+            gestures = "Swipe up to talk"
+            gestureErrorToken = inputs.errorPublisher.listen { [weak self] error in
+                print("[glasses] gestures error: \(error)")
+                Task { @MainActor in self?.gestures = "Not allowed (\(error.localizedDescription))" }
+            }
+            let events = inputs.events
+            gestureTask?.cancel()
+            gestureTask = Task { [weak self] in
+                for await event in events {
+                    print("[glasses] input: \(event)")
+                    if case .nav(.up, let source, _) = event, source == .neuralBand || source == .captouch {
+                        self?.onTalk?()
+                    }
+                }
+            }
+        } catch {
+            gestures = "Not allowed (\(error.localizedDescription))"
+            print("[glasses] gestures: \(error)")
+        }
+    }
+
     private func sessionEnded() {
+        gestureTask?.cancel()
+        gestureTask = nil
+        gestureErrorToken = nil
+        gestures = "Off"
         displayToken = nil
         display = nil
         displayReady = false
@@ -209,10 +254,12 @@ final class Glasses: ObservableObject {
     /// While directions run: the next turn when it's near, nothing otherwise.
     private var navigating = false
     private var navCard: NavCard?
+    private var navSummary = ""
 
-    func showNavigation(active: Bool, card: NavCard?) {
+    func showNavigation(active: Bool, card: NavCard?, summary: String) {
         navigating = active
         navCard = card
+        navSummary = summary
         render()
     }
 
@@ -223,9 +270,11 @@ final class Glasses: ObservableObject {
         let card = lastCard ?? (state: "idle", heard: "", reply: "", talking: false)
         let view: FlexBox?
         if let nav = navCard {
-            view = Self.turnCard(nav)
+            view = turnCard(nav, talking: card.talking)
         } else if navigating && !card.talking {
-            view = nil                      // between turns: keep his view clear
+            // Between turns: one quiet line, and the buttons he needs (2026-11-29: with a blank
+            // display there was nothing to press to talk to Jarvis or end the directions).
+            view = navStrip()
         } else {
             view = conversationCard(card)
         }
@@ -261,22 +310,48 @@ final class Glasses: ObservableObject {
         .background(.card)
     }
 
+    /// Talk (or Done while talking) and End: on every directions view, so he can always reach
+    /// Jarvis or stop the route from the Neural Band.
+    private func navButtons(talking: Bool) -> ButtonGroup {
+        let onTalk = self.onTalk, onEnd = self.onEndDirections
+        return ButtonGroup {
+            Button(label: talking ? "Done" : "Talk", style: .primary,
+                   iconName: talking ? .checkmark : nil,
+                   onClick: { Task { @MainActor in onTalk?() } })
+                .actionRole(.primary)
+            Button(label: "End", style: .secondary, iconName: nil,
+                   onClick: { Task { @MainActor in onEnd?() } })
+        }
+    }
+
     /// Glanceable: the arrow, how far, onto what. Nothing to read twice.
-    private static func turnCard(_ nav: NavCard) -> FlexBox {
-        FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
-            if let arrow = nav.arrow {
-                Image(image: arrow, sizePreset: .icon)
-            }
-            FlexBox(direction: .column, spacing: 4) {
-                Text(nav.distance, style: .heading)
-                Text(clip(nav.instruction, 60), style: .body)
-                if !nav.eta.isEmpty {
-                    Text(nav.eta, style: .meta, color: .secondary)
+    private func turnCard(_ nav: NavCard, talking: Bool) -> FlexBox {
+        FlexBox(direction: .column, spacing: 10) {
+            FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
+                if let arrow = nav.arrow {
+                    Image(image: arrow, sizePreset: .icon)
                 }
+                FlexBox(direction: .column, spacing: 4) {
+                    Text(nav.distance, style: .heading)
+                    Text(Self.clip(nav.instruction, 60), style: .body)
+                    if !nav.eta.isEmpty {
+                        Text(nav.eta, style: .meta, color: .secondary)
+                    }
+                }
+                .flexShrink(1)
             }
-            .flexShrink(1)
+            navButtons(talking: talking)
         }
         .padding(20)
+        .background(.card)
+    }
+
+    private func navStrip() -> FlexBox {
+        FlexBox(direction: .column, spacing: 8) {
+            Text(Self.clip(navSummary, 50), style: .meta, color: .secondary)
+            navButtons(talking: false)
+        }
+        .padding(14)
         .background(.card)
     }
 

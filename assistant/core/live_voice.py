@@ -395,6 +395,10 @@ PHONE_COMMANDS = [
      r"(?:navigate|take me|drive me|get me|route me|(?:give|get) me directions|(?:get )?directions) "
      r"(?:to|for) (?:the )?([a-z0-9'][a-z0-9' ]*?)",
      "Directions to {arg}, sir."),
+    # "Take me home": no "to". The phone resolves "home" from his saved places (Jarvis's places).
+    ("navigate",
+     r"(?:navigate|take me|drive me|get me|route me|directions|head|let's go|let's head) (home)",
+     "Taking you home, sir."),
     ("navigate_stop",
      r"(?:stop|end|cancel|turn off|quit) (?:the )?(?:navigation|navigating|directions|route)",
      "Directions off, sir."),

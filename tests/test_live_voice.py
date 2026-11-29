@@ -455,6 +455,9 @@ def test_a_look_with_no_frame_tells_the_brain_it_cant_see(monkeypatch):
     ("Jarvis, get me directions to the Short Pump mall.", "navigate:short pump mall"),
     ("directions to Short Pump mall please", "navigate:short pump mall"),
     ("stop navigation", "navigate_stop"),
+    ("Take me home", "navigate:home"),
+    ("let's head home jarvis", "navigate:home"),
+    ("take me to work", "navigate:work"),
     ("cancel the directions", "navigate_stop"),
     ("what's the weather", None),
 ])

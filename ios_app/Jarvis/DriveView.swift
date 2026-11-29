@@ -7,6 +7,9 @@ struct DriveView: View {
     @ObservedObject var navigator: Navigator
     @State private var destination = ""
     @State private var camera: MapCameraPosition = .userLocation(followsHeading: true, fallback: .automatic)
+    @State private var savingName = ""
+    @State private var showSave = false
+    @State private var saveResult = ""
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -27,6 +30,18 @@ struct DriveView: View {
             }
             .navigationTitle(navigator.active ? navigator.destinationName : "Drive")
             .navigationBarTitleDisplayMode(.inline)
+            .task { await navigator.loadPlaces() }
+            .alert("Save where you are", isPresented: $showSave) {
+                TextField("Name (e.g. Home, Gym)", text: $savingName)
+                Button("Save") {
+                    let name = savingName
+                    savingName = ""
+                    Task { saveResult = await navigator.saveHere(as: name) }
+                }
+                Button("Cancel", role: .cancel) { savingName = "" }
+            } message: {
+                Text("Jarvis will remember this place for directions and for noticing when you arrive or leave.")
+            }
         }
     }
 
@@ -67,6 +82,23 @@ struct DriveView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(destination.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack {
+                    ForEach(navigator.places) { place in
+                        Button {
+                            Task { await navigator.start(place.name) }
+                        } label: {
+                            Label(place.name, systemImage: icon(for: place.name))
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    Button { showSave = true } label: { Label("Save this spot", systemImage: "plus") }
+                        .buttonStyle(.bordered)
+                }
+            }
+            if !saveResult.isEmpty {
+                Text(saveResult).font(.footnote).foregroundStyle(.secondary)
+            }
             if !navigator.status.isEmpty {
                 Text(navigator.status).font(.footnote).foregroundStyle(.secondary)
             }
@@ -76,6 +108,13 @@ struct DriveView: View {
         }
         .padding(16)
         .background(.bar)
+    }
+
+    private func icon(for name: String) -> String {
+        let n = name.lowercased()
+        if n.hasPrefix("home") { return "house.fill" }
+        if n.hasPrefix("work") || n.contains("office") { return "briefcase.fill" }
+        return "mappin"
     }
 
     private func go() {

@@ -296,6 +296,7 @@ struct GlassesSettings: View {
         Section {
             Toggle("Glasses mode", isOn: $glassesMode)
             LabeledContent("Status", value: glasses.status)
+            if glasses.connected { LabeledContent("Gestures", value: glasses.gestures) }
             if !glasses.registered {
                 Button("Register with Meta AI") { Task { await glasses.register() } }
             } else if glasses.connected {

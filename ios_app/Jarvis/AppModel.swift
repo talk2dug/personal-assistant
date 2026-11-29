@@ -90,6 +90,7 @@ final class AppModel: ObservableObject {
         }
         audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
         glasses.onTalk = { [weak self] in self?.toggleConversation() }
+        PushDelegate.onOpen = { [weak self] body in self?.note("🔔 \(body)") }
         if Settings.token != nil { connect() }
         glasses.keepConnected(glassesMode)
     }
@@ -202,6 +203,7 @@ final class AppModel: ObservableObject {
         switch event {
         case .open:
             phase = .ready
+            if !hasConnected { Task { await setUpPush() } }
             hasConnected = true
             retryDelay = 1
         case .closed(let code, let reason):
@@ -289,6 +291,28 @@ final class AppModel: ObservableObject {
             }
         default:
             break       // ready, and the Quest's headset commands
+        }
+    }
+
+    // MARK: push
+
+    @Published var pushEnabled = false
+    @Published var pushStatus = ""
+
+    /// Once paired: ask for notifications and give Jarvis this phone's push token.
+    func setUpPush() async {
+        pushEnabled = await PushDelegate.enable()
+        pushStatus = pushEnabled ? "On" : "Off. Allow notifications for Jarvis in iPhone Settings."
+        if pushEnabled { await PushDelegate.sendToken() }
+    }
+
+    func testPush() async {
+        pushStatus = "Sending…"
+        do {
+            try await API.post("/api/headset/push/test", [:])
+            pushStatus = "Sent. It should arrive in a few seconds."
+        } catch {
+            pushStatus = error.localizedDescription
         }
     }
 

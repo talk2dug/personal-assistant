@@ -251,6 +251,17 @@ struct SettingsView: View {
                 Section {
                     Toggle("Speak replies", isOn: $model.speakReplies)
                 }
+                Section {
+                    LabeledContent("Status", value: model.pushStatus.isEmpty ? "–" : model.pushStatus)
+                    Button("Send a test notification") { Task { await model.testPush() } }
+                    if !model.pushEnabled {
+                        Button("Turn on notifications") { Task { await model.setUpPush() } }
+                    }
+                } header: {
+                    Text("Notifications")
+                } footer: {
+                    Text("To see them on your glasses, turn on Jarvis under Notifications in the Meta AI app.")
+                }
                 GlassesSettings(glasses: model.glasses, glassesMode: $model.glassesMode)
                 if Settings.token != nil {
                     Section {

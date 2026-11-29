@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct JarvisApp: App {
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @StateObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 

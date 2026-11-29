@@ -26,6 +26,10 @@ targets:
     dependencies:
       - package: MWDAT
         products: [MWDATCore, MWDATCamera, MWDATDisplay]
+    entitlements:
+      path: Jarvis/Jarvis.entitlements
+      properties:
+        aps-environment: development
     info:
       path: Jarvis/Info.plist
       properties:

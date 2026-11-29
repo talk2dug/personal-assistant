@@ -47,13 +47,20 @@ final class PushDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCen
     }
 
     /// Tell Jarvis where to push. Safe to repeat: the server keeps one row per token.
-    static func sendToken() async {
-        guard let token, Settings.token != nil else { return }
+    /// nil when Jarvis has this phone's token, else what went wrong.
+    @discardableResult
+    static func sendToken() async -> String? {
+        guard Settings.token != nil else { return "This phone isn't paired." }
+        guard let token else { return "iOS hasn't given the app a push token yet. Turn on notifications." }
         do {
             try await API.post("/api/headset/push/register", ["token": token, "environment": environment])
             print("[push] registered with Jarvis (\(environment))")
+            return nil
+        } catch API.Failure.status(405, _) {
+            return "Jarvis's server doesn't have push yet. Restart JarvisWeb."
         } catch {
             print("[push] couldn't register with Jarvis: \(error)")
+            return "Couldn't register with Jarvis: \(error.localizedDescription)"
         }
     }
 

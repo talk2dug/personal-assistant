@@ -36,11 +36,9 @@ async def register(request: Request):
 async def test(request: Request):
     """Send this phone one notification, to check the whole path end to end."""
     device_id = _device_id(request)
+    cfg = request.app.state.cfg
     import asyncio
-    sent = await asyncio.get_running_loop().run_in_executor(
-        None, lambda: apns.push(request.app.state.cfg, "Push notifications are working, sir.",
-                                device_id=device_id))
-    if not sent:
-        raise HTTPException(503, "Jarvis couldn't send it. Check the APNs key in config.json "
-                                 "and the server log.")
+    why = await asyncio.get_running_loop().run_in_executor(None, apns.diagnose, cfg, device_id)
+    if why:
+        raise HTTPException(503, why)
     return {"ok": True}

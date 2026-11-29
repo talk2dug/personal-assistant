@@ -178,6 +178,28 @@ def _get_sender(cfg) -> Sender:
     return _sender
 
 
+def diagnose(cfg, device_id: int) -> str | None:
+    """Send one test push to a device; None if Apple took it, else the reason in plain words."""
+    devices = targets(cfg.db_path, device_id)
+    if not devices:
+        return "This phone hasn't registered for push yet. Reopen the app and try again."
+    try:
+        sender = _get_sender(cfg)
+    except Unavailable as e:
+        return str(e)
+    for d in devices:
+        try:
+            reason = sender.send(d["token"], d["environment"], "Jarvis", "Push notifications are working, sir.")
+        except Exception as e:  # noqa: BLE001
+            reason = f"{type(e).__name__}: {e}"
+        if reason is None:
+            return None
+        if reason in DEAD_TOKEN:
+            _forget(cfg.db_path, d["token"])
+        return f"Apple refused it: {reason}"
+    return None
+
+
 def push(cfg, text: str, title: str = "Jarvis", device_id: int | None = None, data: dict | None = None) -> int:
     """Send `text` to every registered iPhone (or one device's). Returns how many took it.
     Never raises: push is an extra channel, and notify must carry on without it."""

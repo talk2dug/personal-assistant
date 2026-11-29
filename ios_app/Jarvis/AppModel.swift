@@ -203,7 +203,7 @@ final class AppModel: ObservableObject {
         switch event {
         case .open:
             phase = .ready
-            if !hasConnected { Task { await setUpPush() } }
+            Task { await setUpPush() }      // every connection: the server may be new since
             hasConnected = true
             retryDelay = 1
         case .closed(let code, let reason):
@@ -308,6 +308,10 @@ final class AppModel: ObservableObject {
 
     func testPush() async {
         pushStatus = "Sending…"
+        if let problem = await PushDelegate.sendToken() {
+            pushStatus = problem
+            return
+        }
         do {
             try await API.post("/api/headset/push/test", [:])
             pushStatus = "Sent. It should arrive in a few seconds."

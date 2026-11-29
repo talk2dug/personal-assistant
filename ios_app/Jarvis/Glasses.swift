@@ -39,6 +39,7 @@ final class Glasses: ObservableObject {
     private var displayToken: AnyListenerToken?
     private var tasks: [Task<Void, Never>] = []
     private var keeper: Task<Void, Never>?
+    private var connecting = false      // one search at a time: the keeper, a look and the button all call connect()
     private var lastCard: (state: String, heard: String, reply: String, talking: Bool)?
     private var sending = false
     private var resend = false
@@ -106,7 +107,9 @@ final class Glasses: ObservableObject {
 
     func connect() async {
         guard registered else { status = "Register with Meta AI first"; return }
-        guard session == nil else { return }
+        guard session == nil, !connecting else { return }
+        connecting = true
+        defer { connecting = false }
         status = "Looking for your glasses…"
         let selector = AutoDeviceSelector(wearables: wearables)
         // The selector fills in from the device list; give it a moment before creating the session.

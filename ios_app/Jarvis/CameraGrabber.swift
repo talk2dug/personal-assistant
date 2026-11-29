@@ -59,7 +59,7 @@ final class CameraGrabber: NSObject, AVCapturePhotoCaptureDelegate, @unchecked S
         pending = nil
     }
 
-    private static func shrink(_ image: UIImage, maxSide: CGFloat = 1280) -> Data? {
+    static func shrink(_ image: UIImage, maxSide: CGFloat = 1280) -> Data? {
         let scale = min(1, maxSide / max(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let format = UIGraphicsImageRendererFormat()

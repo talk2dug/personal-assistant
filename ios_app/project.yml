@@ -6,6 +6,10 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
+packages:
+  MWDAT:
+    url: https://github.com/meta/meta-wearables-dat-ios
+    exactVersion: 1.1.0
 settings:
   base:
     DEVELOPMENT_TEAM: 2D4T54TM73
@@ -19,13 +23,36 @@ targets:
     platform: iOS
     sources:
       - path: Jarvis
+    dependencies:
+      - package: MWDAT
+        products: [MWDATCore, MWDATCamera, MWDATDisplay]
+    entitlements:
+      path: Jarvis/Jarvis.entitlements
+      properties:
+        # The glasses' camera streams over a Wi-Fi network the glasses host (Meta DAT SDK).
+        com.apple.developer.networking.HotspotConfiguration: true
+        com.apple.developer.networking.wifi-info: true
     info:
       path: Jarvis/Info.plist
       properties:
         CFBundleDisplayName: Jarvis
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral]
+        # Meta AI calls the app back on this scheme after registration and permission prompts.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
+            CFBundleURLSchemes: [jarvisapp]
+        # Developer Mode in the Meta AI app: MetaAppID 0 skips attestation, no Developer Center app.
+        MWDAT:
+          AppLinkURLScheme: "jarvisapp://"
+          MetaAppID: "0"
+          ClientToken: ""
+          TeamID: $(DEVELOPMENT_TEAM)
+        NSBluetoothAlwaysUsageDescription: "Jarvis uses Bluetooth to reach your Meta glasses."
+        NSLocalNetworkUsageDescription: "Jarvis joins your glasses' Wi-Fi to take a photo when you ask him to look."
+        NSBonjourServices: [_bonjour._tcp]
         NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
         NSCameraUsageDescription: "When you ask Jarvis to look at something, he takes one photo with the camera."
         # Jarvis is plain HTTP on the tailnet (http://100.111.112.87:8080). Tailscale encrypts it

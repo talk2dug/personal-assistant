@@ -500,7 +500,7 @@ class LiveSession:
     def __init__(self, *, transcribe, respond, synthesize, send_json, send_bytes, record, amend,
                  vad=None, end_silence_ms: int = END_SILENCE_MS, idle_timeout: float = IDLE_TIMEOUT_S,
                  clock=time.monotonic, pop_card=None, respond_private=None, private_mode=None,
-                 drain_commands=None, instant=None):
+                 drain_commands=None, instant=None, look_timeout: float | None = None):
         self._transcribe = transcribe       # float32 samples -> text
         self._instant = instant             # text -> spoken reply if it was an instant edit (studio), else None
         self._respond = respond             # (text, on_text, cancel, image_jpeg|None) -> reply text
@@ -531,6 +531,9 @@ class LiveSession:
         self._quiet = asyncio.Event()
         self._quiet.set()
         self._frames: dict[int, asyncio.Future] = {}
+        # None: LOOK_TIMEOUT_S. The glasses need longer -- their camera wakes and joins its own
+        # Wi-Fi before the first photo (routes/live.py).
+        self._look_timeout = look_timeout
         self._look_id = 0
         self._tasks = [asyncio.create_task(self._consume()), asyncio.create_task(self._watch_idle())]
 
@@ -892,9 +895,10 @@ class LiveSession:
         self._frames[look_id] = future
         await self._send({"type": "look", "id": look_id})
         try:
-            return await asyncio.wait_for(future, LOOK_TIMEOUT_S)
+            return await asyncio.wait_for(future, self._look_timeout or LOOK_TIMEOUT_S)
         except asyncio.TimeoutError:
-            logger.info("live voice: the headset sent no frame in %.1fs; answering without one", LOOK_TIMEOUT_S)
+            logger.info("live voice: the headset sent no frame in %.1fs; answering without one",
+                        self._look_timeout or LOOK_TIMEOUT_S)
             return None
         finally:
             self._frames.pop(look_id, None)

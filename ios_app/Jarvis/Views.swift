@@ -251,6 +251,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Speak replies", isOn: $model.speakReplies)
                 }
+                GlassesSettings(glasses: model.glasses, glassesMode: $model.glassesMode)
                 if Settings.token != nil {
                     Section {
                         Button("Unpair this iPhone", role: .destructive) {
@@ -270,6 +271,34 @@ struct SettingsView: View {
                     dismiss()
                 }
             }
+        }
+    }
+}
+
+// MARK: glasses
+
+struct GlassesSettings: View {
+    @ObservedObject var glasses: Glasses
+    @Binding var glassesMode: Bool
+
+    var body: some View {
+        Section {
+            Toggle("Glasses mode", isOn: $glassesMode)
+            LabeledContent("Status", value: glasses.status)
+            if !glasses.registered {
+                Button("Register with Meta AI") { Task { await glasses.register() } }
+            } else if glasses.connected {
+                if !glasses.cameraAllowed {
+                    Button("Allow the glasses' camera") { Task { await glasses.allowCamera() } }
+                }
+                Button("Disconnect", role: .destructive) { glasses.disconnect() }
+            } else {
+                Button("Connect") { Task { await glasses.connect() } }
+            }
+        } header: {
+            Text("Meta glasses")
+        } footer: {
+            Text("Turn on Developer Mode in the Meta AI app first (Settings › your glasses › Developer Mode). In glasses mode Jarvis talks in your ear, shows his replies on the display, and looks through the glasses' camera.")
         }
     }
 }

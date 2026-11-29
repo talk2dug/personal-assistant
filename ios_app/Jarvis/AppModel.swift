@@ -57,8 +57,20 @@ final class AppModel: ObservableObject {
         didSet { Settings.speakReplies = speakReplies }
     }
 
+    /// Glasses mode: Jarvis answers for the glasses, the display mirrors the conversation, and
+    /// "look" uses the glasses' camera. Voice goes through them on its own (Bluetooth headset).
+    @Published var glassesMode = UserDefaults.standard.bool(forKey: "glassesMode") {
+        didSet {
+            UserDefaults.standard.set(glassesMode, forKey: "glassesMode")
+            if glassesMode { Task { await glasses.connect() } } else { glasses.disconnect() }
+            if Settings.token != nil { connect() }      // the brain's wording follows the mode
+        }
+    }
+    let glasses = Glasses()
+
     /// Which surface this is, so the brain answers for it (routes/live.py _VIEWING).
-    var client = "iphone"
+    var client: String { glassesMode ? "glasses" : "iphone" }
+    private var lastHeard = ""
 
     private let link = LiveLink()
     private let audio = VoiceAudio()
@@ -77,7 +89,9 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated { self?.handle(event) }
         }
         audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
+        glasses.onTalk = { [weak self] in self?.toggleConversation() }
         if Settings.token != nil { connect() }
+        if glassesMode { Task { await glasses.connect() } }
     }
 
     // MARK: pairing
@@ -217,6 +231,7 @@ final class AppModel: ObservableObject {
                     jarvisTurn = items.count - 1
                 }
             }
+            mirror()
             if let wav, speakReplies {
                 audio.play(wav: wav) { [weak self] in self?.link.send(["type": "played", "seq": seq]) }
             } else {
@@ -237,12 +252,15 @@ final class AppModel: ObservableObject {
             state = json["state"] as? String ?? "idle"
             if state != "listening" { hearing = false }
             if state == "idle" { audio.sending = false }
+            mirror()
         case "hearing":
             hearing = true
         case "heard":
             hearing = false
             jarvisTurn = nil
             let text = json["text"] as? String ?? ""
+            lastHeard = text
+            mirror()
             if let i = typed.firstIndex(of: text) {
                 typed.remove(at: i)            // a typed turn coming back: already on screen
             } else if !text.isEmpty {
@@ -254,16 +272,29 @@ final class AppModel: ObservableObject {
             audio.sending = false
             state = "idle"
         case "card":
-            card = Card(json)
+            let card = Card(json)
+            self.card = card
+            if glassesMode, glasses.connected, !card.body.isEmpty {
+                glasses.show(state: state, heard: card.title, reply: card.body, talking: inConversation)
+            }
         case "look":
             let id = json["id"] as? Int ?? 0
             Task {
-                guard let jpeg = await camera.capture() else { return }
+                // On the glasses, what he's looking at is their camera, never the phone's.
+                let jpeg = glassesMode && glasses.connected ? await glasses.capturePhoto() : await camera.capture()
+                guard let jpeg else { return }
                 link.send(["type": "frame", "id": id, "jpeg": jpeg.base64EncodedString()])
             }
         default:
             break       // ready, and the Quest's headset commands
         }
+    }
+
+    /// Keep the glasses' display in step with the conversation.
+    private func mirror() {
+        guard glassesMode, glasses.connected else { return }
+        let reply = jarvisTurn.flatMap { items.indices.contains($0) ? items[$0].text : nil } ?? ""
+        glasses.show(state: state, heard: lastHeard, reply: reply, talking: inConversation)
     }
 
     private func note(_ text: String) {

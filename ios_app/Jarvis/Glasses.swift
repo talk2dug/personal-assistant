@@ -1,0 +1,288 @@
+import Foundation
+import MWDATCamera
+import MWDATCore
+import MWDATDisplay
+import UIKit
+
+// No SwiftUI in this file: the Display DSL's Text/Button/Image would clash with it.
+
+/// The Meta Ray-Ban Display glasses, through Meta's Wearables Device Access Toolkit.
+///
+/// - Voice needs nothing from here: the glasses are a Bluetooth headset, so VoiceAudio's
+///   playAndRecord session (with .allowBluetoothHFP) already hears and speaks through them.
+/// - Display: a small card with Jarvis's state, what he heard and his last reply, plus a
+///   Talk / Done button for the Neural Band.
+/// - Camera: one photo per "look", from a camera stream started for it and stopped after.
+///   The stream runs over a Wi-Fi network the glasses host, so the first photo takes a few
+///   seconds (routes/live.py gives the glasses client a longer look timeout).
+///
+/// Developer Mode in the Meta AI app stands in for a Wearables Developer Center app
+/// (Info.plist MWDAT MetaAppID "0").
+@MainActor
+final class Glasses: ObservableObject {
+    @Published private(set) var registered = false
+    @Published private(set) var status = "Not connected"
+    @Published private(set) var connected = false
+    @Published private(set) var hasDisplay = false
+    @Published var cameraAllowed = false
+
+    /// The display's Talk / Done button.
+    var onTalk: (() -> Void)?
+
+    private let wearables = Wearables.shared
+    private var session: DeviceSession?
+    private var sessionState: DeviceSessionState = .stopped
+    private var display: Display?
+    private var displayReady = false
+    private var displayToken: AnyListenerToken?
+    private var tasks: [Task<Void, Never>] = []
+    private var lastCard: (state: String, heard: String, reply: String, talking: Bool)?
+    private var sending = false
+    private var resend = false
+
+    static func configure() {
+        do { try Wearables.configure() } catch { print("[glasses] configure failed: \(error)") }
+    }
+
+    init() {
+        tasks.append(Task { [weak self] in
+            guard let stream = self?.wearables.registrationStateStream() else { return }
+            for await state in stream {
+                guard let self else { return }
+                self.registered = state == .registered
+                if !self.registered && self.session != nil { self.disconnect() }
+                if !self.connected { self.status = self.registered ? "Registered. Tap Connect." : "Not registered" }
+            }
+        })
+    }
+
+    // MARK: registration (opens the Meta AI app, which calls back on jarvisapp://)
+
+    func register() async {
+        do {
+            try await wearables.startRegistration()
+        } catch {
+            status = "Registration failed: \(error.localizedDescription)"
+        }
+    }
+
+    static func handle(url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.queryItems?.contains(where: { $0.name == "metaWearablesAction" }) == true else { return }
+        Task {
+            do { _ = try await Wearables.shared.handleUrl(url) } catch { print("[glasses] handleUrl: \(error)") }
+        }
+    }
+
+    /// Camera permission goes through Meta AI, so ask once up front, never mid-conversation.
+    func allowCamera() async {
+        do {
+            var status = try await wearables.checkPermissionStatus(.camera)
+            if status != .granted { status = try await wearables.requestPermission(.camera) }
+            cameraAllowed = status == .granted
+        } catch {
+            self.status = "Camera permission: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: session
+
+    func connect() async {
+        guard registered else { status = "Register with Meta AI first"; return }
+        guard session == nil else { return }
+        status = "Looking for your glasses…"
+        let selector = AutoDeviceSelector(wearables: wearables)
+        // The selector fills in from the device list; give it a moment before creating the session.
+        for _ in 0..<20 where selector.activeDevice == nil {
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        guard let deviceId = selector.activeDevice else {
+            status = "No glasses found. Are they on and connected in Meta AI?"
+            return
+        }
+        do {
+            let session = try wearables.createSession(deviceSelector: selector)
+            self.session = session
+            let states = session.stateStream()
+            let errors = session.errorStream()
+            tasks.append(Task { [weak self] in
+                for await state in states {
+                    guard let self else { return }
+                    self.sessionState = state
+                    if state == .stopped { self.sessionEnded() }
+                }
+            })
+            tasks.append(Task { [weak self] in
+                for await error in errors {
+                    print("[glasses] session error: \(error)")
+                    self?.status = error.localizedDescription
+                }
+            })
+            try session.start()
+            for _ in 0..<30 where sessionState != .started {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            guard sessionState == .started else {
+                status = "The glasses didn't start a session."
+                disconnect()
+                return
+            }
+            connected = true
+            cameraAllowed = (try? await wearables.checkPermissionStatus(.camera)) == .granted
+            hasDisplay = wearables.deviceForIdentifier(deviceId)?.supportsDisplay() ?? false
+            status = hasDisplay ? "Connected" : "Connected (no display on these glasses)"
+            if hasDisplay { startDisplay(on: session) }
+        } catch DeviceSessionError.datAppOnTheGlassesUpdateRequired {
+            status = "The glasses need an app update. Opening Meta AI…"
+            try? await wearables.openDATGlassesAppUpdate()
+            disconnect()
+        } catch {
+            status = "Couldn't connect: \(error.localizedDescription)"
+            disconnect()
+        }
+    }
+
+    func disconnect() {
+        display?.stop()
+        session?.stop()
+        sessionEnded()
+    }
+
+    private func sessionEnded() {
+        displayToken = nil
+        display = nil
+        displayReady = false
+        session = nil
+        connected = false
+        hasDisplay = false
+        status = registered ? "Disconnected" : "Not registered"
+    }
+
+    // MARK: display
+
+    private func startDisplay(on session: DeviceSession) {
+        do {
+            let display = try session.addDisplay()
+            self.display = display
+            displayToken = display.statePublisher.listen { [weak self] state in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.displayReady = state == .started
+                    if self.displayReady { self.render() }
+                }
+            }
+            display.start()
+        } catch {
+            status = "Display: \(error.localizedDescription)"
+        }
+    }
+
+    /// What the glasses show. Each call replaces the card; sends are coalesced so a fast
+    /// stream of reply chunks doesn't queue up dozens of Bluetooth sends.
+    func show(state: String, heard: String, reply: String, talking: Bool) {
+        lastCard = (state, heard, reply, talking)
+        render()
+    }
+
+    private func render() {
+        guard displayReady, let display else { return }
+        let card = lastCard ?? (state: "idle", heard: "", reply: "", talking: false)
+        if sending { resend = true; return }
+        sending = true
+        let onTalk = self.onTalk
+        let view = FlexBox(direction: .column, spacing: 8) {
+            Text("Jarvis · \(Self.label(card.state))", style: .heading)
+            if !card.heard.isEmpty {
+                Text(Self.clip(card.heard, 90), style: .meta, color: .secondary)
+            }
+            if !card.reply.isEmpty {
+                Text(Self.clip(card.reply, 240), style: .body)
+            }
+            ButtonGroup {
+                Button(label: card.talking ? "Done" : "Talk", style: .primary,
+                       iconName: card.talking ? .checkmark : nil,
+                       onClick: { Task { @MainActor in onTalk?() } })
+                    .actionRole(.primary)
+            }
+        }
+        .padding(20)
+        .background(.card)
+        Task {
+            do { try await display.send(view) } catch { print("[glasses] display send: \(error)") }
+            sending = false
+            if resend { resend = false; render() }
+        }
+    }
+
+    private static func label(_ state: String) -> String {
+        switch state {
+        case "listening": return "listening"
+        case "thinking": return "thinking…"
+        case "speaking": return "speaking"
+        default: return "ready"
+        }
+    }
+
+    private static func clip(_ text: String, _ n: Int) -> String {
+        text.count <= n ? text : "…" + text.suffix(n - 1)
+    }
+
+    // MARK: camera
+
+    /// One JPEG from the glasses' camera, or nil. Starts a stream for it and stops it after.
+    func capturePhoto() async -> Data? {
+        guard let session, sessionState == .started, cameraAllowed else { return nil }
+        let config = StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
+        let camera: Camera
+        do {
+            guard let added = try session.addCamera(config: config) else { return nil }
+            camera = added
+        } catch {
+            print("[glasses] addCamera: \(error)")
+            return nil
+        }
+        let stream = camera.stream
+        let tokens = ListenerTokenBag()
+        let box = PhotoBox()
+        let data: Data? = await withCheckedContinuation { continuation in
+            box.continuation = continuation
+            stream.photoDataPublisher.listen { photo in
+                Task { @MainActor in box.finish(photo.data) }
+            }.store(in: tokens)
+            stream.errorPublisher.listen { error in
+                print("[glasses] stream error: \(error)")
+                Task { @MainActor in box.finish(nil) }
+            }.store(in: tokens)
+            stream.statePublisher.listen { state in
+                Task { @MainActor in
+                    guard state == .streaming, !box.asked else { return }
+                    box.asked = true
+                    if !stream.capturePhoto(format: .jpeg) {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        if !stream.capturePhoto(format: .jpeg) { box.finish(nil) }
+                    }
+                }
+            }.store(in: tokens)
+            stream.start()
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(14))
+                box.finish(nil)
+            }
+        }
+        tokens.clear()
+        camera.stop()
+        guard let data, let image = UIImage(data: data) else { return nil }
+        return CameraGrabber.shrink(image)
+    }
+}
+
+@MainActor
+private final class PhotoBox {
+    var continuation: CheckedContinuation<Data?, Never>?
+    var asked = false
+
+    func finish(_ data: Data?) {
+        continuation?.resume(returning: data)
+        continuation = nil
+    }
+}

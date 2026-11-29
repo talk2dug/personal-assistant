@@ -84,6 +84,11 @@ _VIEWING = {
 }
 
 
+# The glasses' camera starts cold for each look: the session wakes it and the phone joins the
+# glasses' own Wi-Fi before a photo can come back (ios_app/Jarvis/Glasses.swift).
+GLASSES_LOOK_TIMEOUT_S = 15.0
+
+
 @router.websocket("/api/live")
 async def live(ws: WebSocket):
     user_id, who = _owner_id(ws)
@@ -176,6 +181,7 @@ async def live(ws: WebSocket):
         respond_private=respond_private, private_mode=private_mode,
         end_silence_ms=getattr(cfg, "live_end_silence_ms", 600),
         idle_timeout=getattr(cfg, "live_idle_timeout_seconds", 600),
+        look_timeout=GLASSES_LOOK_TIMEOUT_S if ws.query_params.get("client") == "glasses" else None,
     )
     await ws.send_json({"type": "ready", "who": who, "sample_rate": 16000, "voice": synthesize is not None})
     headset_commands.connected(user_id)

@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		07E7F32B3857ED215DE59FBE /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = BB569DD831FF35C7FD86E8EA /* MWDATCore */; };
 		0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E4BAE2FD33F4942792F19A /* BoardViews.swift */; };
+		241C874855B0285B19D98501 /* Glasses.swift in Sources */ = {isa = PBXBuildFile; fileRef = B842229ACC883E51D9D9BEE6 /* Glasses.swift */; };
 		53CC517EB6684C2E8691AC55 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6576FD05129D818EE81C9231 /* API.swift */; };
 		5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65447B9E4C38A85B4132FD /* JarvisApp.swift */; };
 		60787312E380BFCE4C6BD41A /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */; };
@@ -15,8 +17,10 @@
 		82331B5C42E88CD160FEBE06 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8C9A007C87F3CF88454189 /* Views.swift */; };
 		96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3C7DF95A35479AFEA667BC /* LiveLink.swift */; };
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
+		DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 8F674BA459C0283016D72F51 /* MWDATCamera */; };
 		EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD96D204070BB751AB91F392 /* Pairing.swift */; };
 		EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 949FBCF46D93A77A62D3216F /* CameraGrabber.swift */; };
+		F8E9590D40A0B88DD4FD712D /* MWDATDisplay in Frameworks */ = {isa = PBXBuildFile; productRef = 8139BFBCB8F4CF491FA56924 /* MWDATDisplay */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +30,8 @@
 		81068AE3468C0C478822CE82 /* VoiceAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudio.swift; sourceTree = "<group>"; };
 		8A5611D71E39DDE084B947A8 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		949FBCF46D93A77A62D3216F /* CameraGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraGrabber.swift; sourceTree = "<group>"; };
+		B842229ACC883E51D9D9BEE6 /* Glasses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glasses.swift; sourceTree = "<group>"; };
+		BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Jarvis.entitlements; sourceTree = "<group>"; };
 		BD65447B9E4C38A85B4132FD /* JarvisApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JarvisApp.swift; sourceTree = "<group>"; };
 		BD96D204070BB751AB91F392 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		D758DDA5F42A49B6CB275DED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -33,6 +39,19 @@
 		F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FD3C7DF95A35479AFEA667BC /* LiveLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLink.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		886D43D159942AB5C149B33B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				07E7F32B3857ED215DE59FBE /* MWDATCore in Frameworks */,
+				DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */,
+				F8E9590D40A0B88DD4FD712D /* MWDATDisplay in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		7370B301BC3824D8E135198C /* Products */ = {
@@ -58,7 +77,9 @@
 				8A5611D71E39DDE084B947A8 /* AppModel.swift */,
 				26E4BAE2FD33F4942792F19A /* BoardViews.swift */,
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
+				B842229ACC883E51D9D9BEE6 /* Glasses.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
+				BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */,
 				BD65447B9E4C38A85B4132FD /* JarvisApp.swift */,
 				FD3C7DF95A35479AFEA667BC /* LiveLink.swift */,
 				BD96D204070BB751AB91F392 /* Pairing.swift */,
@@ -77,6 +98,7 @@
 			buildConfigurationList = B6D5E915E8E9BDF0BF748745 /* Build configuration list for PBXNativeTarget "Jarvis" */;
 			buildPhases = (
 				E0992BE4761F337F2AC5BF62 /* Sources */,
+				886D43D159942AB5C149B33B /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -84,6 +106,9 @@
 			);
 			name = Jarvis;
 			packageProductDependencies = (
+				BB569DD831FF35C7FD86E8EA /* MWDATCore */,
+				8F674BA459C0283016D72F51 /* MWDATCamera */,
+				8139BFBCB8F4CF491FA56924 /* MWDATDisplay */,
 			);
 			productName = Jarvis;
 			productReference = F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */;
@@ -113,6 +138,9 @@
 			);
 			mainGroup = BC0DCAC9B7584481D8C65021;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7370B301BC3824D8E135198C /* Products */;
 			projectDirPath = "";
@@ -132,6 +160,7 @@
 				70E3761FEEF354C337FA5FDD /* AppModel.swift in Sources */,
 				0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */,
 				EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */,
+				241C874855B0285B19D98501 /* Glasses.swift in Sources */,
 				5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */,
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,
 				EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */,
@@ -148,6 +177,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_ENTITLEMENTS = Jarvis/Jarvis.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Jarvis/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -231,6 +261,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				CODE_SIGN_ENTITLEMENTS = Jarvis/Jarvis.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = Jarvis/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -325,6 +356,35 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/meta/meta-wearables-dat-ios";
+			requirement = {
+				kind = exactVersion;
+				version = 1.1.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		8139BFBCB8F4CF491FA56924 /* MWDATDisplay */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATDisplay;
+		};
+		8F674BA459C0283016D72F51 /* MWDATCamera */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATCamera;
+		};
+		BB569DD831FF35C7FD86E8EA /* MWDATCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 981E99F41F479EDFCC5947C4 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
+			productName = MWDATCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 33E99CF1F5349721FD0BB40B /* Project object */;
 }

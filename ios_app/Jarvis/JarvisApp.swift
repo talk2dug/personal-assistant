@@ -2,14 +2,20 @@ import SwiftUI
 
 @main
 struct JarvisApp: App {
-    @StateObject private var model = AppModel()
+    @StateObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        Glasses.configure()         // Meta's SDK, once, before anything touches it
+        _model = StateObject(wrappedValue: AppModel())
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+                .onOpenURL { Glasses.handle(url: $0) }   // Meta AI returning from registration
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.resume() }

@@ -22,6 +22,33 @@ final class VoiceAudio {
     private var observer: NSObjectProtocol?
 
     var isRunning: Bool { engine.isRunning }
+    private var routeObserver: NSObjectProtocol?
+
+    /// The Meta glasses (or AirPods) as a Bluetooth headset: make their mic the input, which
+    /// takes the output with it. iOS doesn't always switch on its own once voice processing
+    /// is on, and .defaultToSpeaker would otherwise keep Jarvis on the phone's speaker.
+    static func isGlasses(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return n.contains("meta") || n.contains("ray-ban") || n.contains("rayban")
+    }
+
+    private func preferHeadset() {
+        let session = AVAudioSession.sharedInstance()
+        let inputs = session.availableInputs ?? []
+        print("[audio] inputs: \(inputs.map { "\($0.portName) (\($0.portType.rawValue))" })")
+        // Only the glasses, by name: other Bluetooth "headsets" pair with the phone too (simrig,
+        // a PC, shows up as one), and choosing one of those leaves Jarvis listening to nothing.
+        if let headset = inputs.first(where: { $0.portType == .bluetoothHFP && Self.isGlasses($0.portName) }),
+           session.preferredInput?.uid != headset.uid {
+            do {
+                try session.setPreferredInput(headset)
+                print("[audio] using \(headset.portName)")
+            } catch {
+                print("[audio] couldn't select \(headset.portName): \(error)")
+            }
+        }
+        print("[audio] route: \(session.currentRoute.outputs.map { "\($0.portName) (\($0.portType.rawValue))" })")
+    }
 
     func start() throws {
         if engine.isRunning { return }
@@ -29,6 +56,12 @@ final class VoiceAudio {
         try session.setCategory(.playAndRecord, mode: .voiceChat,
                                 options: [.defaultToSpeaker, .allowBluetoothHFP])
         try session.setActive(true)
+        preferHeadset()
+        if routeObserver == nil {
+            routeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.preferHeadset() }
+        }
 
         let input = engine.inputNode
         if !input.isVoiceProcessingEnabled {

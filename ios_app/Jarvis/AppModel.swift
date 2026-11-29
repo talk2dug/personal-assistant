@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
     @Published var glassesMode = UserDefaults.standard.bool(forKey: "glassesMode") {
         didSet {
             UserDefaults.standard.set(glassesMode, forKey: "glassesMode")
-            if glassesMode { Task { await glasses.connect() } } else { glasses.disconnect() }
+            glasses.keepConnected(glassesMode)
             if Settings.token != nil { connect() }      // the brain's wording follows the mode
         }
     }
@@ -91,7 +91,7 @@ final class AppModel: ObservableObject {
         audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
         glasses.onTalk = { [weak self] in self?.toggleConversation() }
         if Settings.token != nil { connect() }
-        if glassesMode { Task { await glasses.connect() } }
+        glasses.keepConnected(glassesMode)
     }
 
     // MARK: pairing
@@ -269,6 +269,7 @@ final class AppModel: ObservableObject {
         case "stop_audio":
             audio.stopPlayback()
         case "ended":
+            print("[live] ended: \(json["reason"] ?? "?")")
             audio.sending = false
             state = "idle"
         case "card":
@@ -281,7 +282,8 @@ final class AppModel: ObservableObject {
             let id = json["id"] as? Int ?? 0
             Task {
                 // On the glasses, what he's looking at is their camera, never the phone's.
-                let jpeg = glassesMode && glasses.connected ? await glasses.capturePhoto() : await camera.capture()
+                // No glasses connected in glasses mode: no photo, and Jarvis answers without one.
+                let jpeg = glassesMode ? await glasses.capturePhoto() : await camera.capture()
                 guard let jpeg else { return }
                 link.send(["type": "frame", "id": id, "jpeg": jpeg.base64EncodedString()])
             }

@@ -416,6 +416,11 @@ def wants_private_look(text: str) -> bool:
 
 PRIVATE_NOT_SET_UP = "I can't look privately from here, sir, so I haven't looked. Nothing was sent anywhere."
 PRIVATE_NO_FRAME = "I couldn't get a picture from the headset, sir. Nothing was sent anywhere."
+# Said to the brain with a look that got no photo back. Without it he answered from the last
+# photo still in the conversation and described the room he'd seen minutes before (2026-11-28,
+# glasses).
+NO_FRAME_NOTE = (" [The camera sent no photo for this question, so you can't see what he means. Say so "
+                 "in a few words; don't describe an earlier photo as if it were what he's looking at now.]")
 
 
 def wants_look(text: str) -> bool:
@@ -729,7 +734,8 @@ class LiveSession:
                     reply = await loop.run_in_executor(None, self._respond_private, turn.text, on_text,
                                                        turn.cancel, image)
             else:
-                reply = await loop.run_in_executor(None, self._respond, turn.text, on_text, turn.cancel, image)
+                text = turn.text + (NO_FRAME_NOTE if looks and image is None else "")
+                reply = await loop.run_in_executor(None, self._respond, text, on_text, turn.cancel, image)
         except Exception:  # noqa: BLE001
             logger.exception("live voice: the turn failed")
             reply = ("Sorry, sir, the private look failed. Nothing was sent anywhere." if turn.private

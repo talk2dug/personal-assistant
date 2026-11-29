@@ -434,6 +434,20 @@ def test_no_frame_in_time_means_answering_without_one(monkeypatch):
     asyncio.run(run())
 
 
+def test_a_look_with_no_frame_tells_the_brain_it_cant_see(monkeypatch):
+    monkeypatch.setattr(live_voice, "LOOK_TIMEOUT_S", 0.1)
+
+    async def run():
+        asked = []
+        h = Harness(lambda text, on_text, cancel, image=None: asked.append(text) or "I can't see it, sir.")
+        await h.session.control({"type": "start"})
+        await h.session.control({"type": "text", "text": "What is this?"})
+        await wait_for(lambda: len(h.audio) == 1)
+        assert asked == ["What is this?" + live_voice.NO_FRAME_NOTE]
+        await h.session.close()
+    asyncio.run(run())
+
+
 def test_a_card_staged_by_show_content_is_sent_after_the_turn():
     async def run():
         cards = [{"kind": "text", "title": "DHT22 pinout", "body": "1 VCC  2 DATA  4 GND"}]

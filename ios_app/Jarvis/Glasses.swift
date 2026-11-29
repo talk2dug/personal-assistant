@@ -21,7 +21,9 @@ import UIKit
 @MainActor
 final class Glasses: ObservableObject {
     @Published private(set) var registered = false
-    @Published private(set) var status = "Not connected"
+    @Published private(set) var status = "Not connected" {
+        didSet { print("[glasses] \(status)") }
+    }
     @Published private(set) var connected = false
     @Published private(set) var hasDisplay = false
     @Published var cameraAllowed = false
@@ -36,6 +38,7 @@ final class Glasses: ObservableObject {
     private var displayReady = false
     private var displayToken: AnyListenerToken?
     private var tasks: [Task<Void, Never>] = []
+    private var keeper: Task<Void, Never>?
     private var lastCard: (state: String, heard: String, reply: String, talking: Bool)?
     private var sending = false
     private var resend = false
@@ -54,6 +57,20 @@ final class Glasses: ObservableObject {
                 if !self.connected { self.status = self.registered ? "Registered. Tap Connect." : "Not registered" }
             }
         })
+    }
+
+    /// While glasses mode is on: reconnect whenever the session drops (glasses folded, asleep,
+    /// out of range), checking every 20 s.
+    func keepConnected(_ on: Bool) {
+        keeper?.cancel()
+        keeper = nil
+        guard on else { disconnect(); return }
+        keeper = Task { [weak self] in
+            while !Task.isCancelled {
+                if let self, self.registered, self.session == nil { await self.connect() }
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
     }
 
     // MARK: registration (opens the Meta AI app, which calls back on jarvisapp://)
@@ -231,7 +248,19 @@ final class Glasses: ObservableObject {
 
     /// One JPEG from the glasses' camera, or nil. Starts a stream for it and stops it after.
     func capturePhoto() async -> Data? {
-        guard let session, sessionState == .started, cameraAllowed else { return nil }
+        if session == nil { await connect() }        // asleep or dropped since: try once now
+        guard let session, sessionState == .started else {
+            print("[glasses] look: no session (\(sessionState))")
+            return nil
+        }
+        if !cameraAllowed {
+            cameraAllowed = (try? await wearables.checkPermissionStatus(.camera)) == .granted
+        }
+        guard cameraAllowed else {
+            status = "Camera not allowed. Tap Allow the glasses' camera in Settings."
+            return nil
+        }
+        print("[glasses] look: starting the camera")
         let config = StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
         let camera: Camera
         do {
@@ -271,6 +300,7 @@ final class Glasses: ObservableObject {
         }
         tokens.clear()
         camera.stop()
+        print("[glasses] look: \(data.map { "\($0.count)-byte photo" } ?? "no photo")")
         guard let data, let image = UIImage(data: data) else { return nil }
         return CameraGrabber.shrink(image)
     }

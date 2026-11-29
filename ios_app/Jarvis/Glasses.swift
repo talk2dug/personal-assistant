@@ -197,6 +197,7 @@ final class Glasses: ObservableObject {
             gestureTask?.cancel()
             gestureTask = Task { [weak self] in
                 for await event in events {
+                    if case .drag = event { continue }      // every twitch of the finger; too chatty to log
                     print("[glasses] input: \(event)")
                     if case .nav(.up, let source, _) = event, source == .neuralBand || source == .captouch {
                         self?.onTalk?()

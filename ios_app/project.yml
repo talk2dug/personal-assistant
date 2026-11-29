@@ -1,0 +1,39 @@
+# Jarvis for iPhone (and, later, the Meta Ray-Ban Display glasses through it).
+# Generate the Xcode project with:  cd ios_app && xcodegen
+name: Jarvis
+options:
+  bundleIdPrefix: com.talk2dug
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 2D4T54TM73
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Jarvis:
+    type: application
+    platform: iOS
+    sources:
+      - path: Jarvis
+    info:
+      path: Jarvis/Info.plist
+      properties:
+        CFBundleDisplayName: Jarvis
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIBackgroundModes: [audio]
+        NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
+        NSCameraUsageDescription: "When you ask Jarvis to look at something, he takes one photo with the camera."
+        # Jarvis is plain HTTP on the tailnet (http://100.111.112.87:8080). Tailscale encrypts it
+        # end to end; ATS can't make an exception for a bare IP, so loads are allowed.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.talk2dug.jarvis
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""

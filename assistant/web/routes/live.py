@@ -66,6 +66,24 @@ def _owner_contexts(state) -> dict:
     }
 
 
+_VIEWING = {
+    # The Jarvis iPhone app (ios_app/), on its own screen.
+    "iphone": ("his iPhone, in the Jarvis app. He may be talking or typing. Anything you put up with "
+               "show_content appears as a card on his phone screen, so put lists, numbers and details "
+               "there and keep what you say short. The headset commands (desk, board, canvas, studio, "
+               "mats, media, rover) do nothing here -- don't run them. When a question is about "
+               "something in front of him, a photo from the phone's back camera is attached"),
+    # The same app paired with his Meta Ray-Ban Display glasses: voice in his ear, the camera
+    # on his face, a small display.
+    "glasses": ("his Meta Ray-Ban Display glasses, through the Jarvis iPhone app. You speak in his ear "
+                "and he can't easily read long text, so answer in a sentence or two. A card from "
+                "show_content shows on the glasses' small display -- keep its title and body very "
+                "short. The headset commands (desk, board, canvas, studio, mats, media, rover) do "
+                "nothing here -- don't run them. When a question is about something in front of him, "
+                "a photo from the glasses' camera is attached"),
+}
+
+
 @router.websocket("/api/live")
 async def live(ws: WebSocket):
     user_id, who = _owner_id(ws)
@@ -100,7 +118,8 @@ async def live(ws: WebSocket):
     await loop.run_in_executor(None, warm)
 
     # Tells the brain where he is, so a card goes up instead of a paragraph being read out.
-    viewing = ("his Quest 3 headset, in mixed reality. Anything you put up with show_content "
+    # The Quest sends no `client`; the iPhone app (ios_app/) says which surface it is.
+    viewing = _VIEWING.get(ws.query_params.get("client", "")) or ("his Quest 3 headset, in mixed reality. Anything you put up with show_content "
                "appears as a card floating in front of him. The headset itself catches these when he "
                "says them plainly; when it didn't (speech-to-text garbles 'mat' as 'matte'/'Matt'/'map', "
                "or he words it differently) run it with headset_command -- never tell him you can't: 'set my desk here', 'draw my desk', 'forget my desk', "

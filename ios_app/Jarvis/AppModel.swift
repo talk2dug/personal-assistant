@@ -1,0 +1,272 @@
+import AVFoundation
+import SwiftUI
+
+struct ChatItem: Identifiable, Equatable {
+    enum Who { case me, jarvis, note }
+    let id = UUID()
+    let who: Who
+    var text: String
+}
+
+/// A card Jarvis put up with show_content (core/ui_content.py).
+struct Card: Identifiable {
+    let id = UUID()
+    let kind: String
+    let title: String
+    let body: String
+    let doc: String?
+    let pages: Int
+    let page: Int
+
+    init(_ json: [String: Any]) {
+        kind = json["kind"] as? String ?? "text"
+        doc = json["doc"] as? String
+        pages = json["pages"] as? Int ?? 0
+        page = json["page"] as? Int ?? 0
+        switch kind {
+        case "model":
+            title = json["name"] as? String ?? "3D model"
+            body = "Open it in the headset to see the model."
+        case "review_item":
+            title = "Review item"
+            body = "Item #\(json["review_item_id"] as? Int ?? 0) is waiting in the review queue."
+        default:
+            title = json["title"] as? String ?? ""
+            body = json["body"] as? String ?? ""
+        }
+    }
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase: Equatable {
+        case unpaired
+        case pairing(code: String)
+        case connecting
+        case ready
+        case failed(String)
+    }
+
+    @Published var phase: Phase = .unpaired
+    /// The live session's state: idle | listening | thinking | speaking.
+    @Published var state = "idle"
+    @Published var hearing = false
+    @Published var items: [ChatItem] = []
+    @Published var card: Card?
+    @Published var speakReplies = Settings.speakReplies {
+        didSet { Settings.speakReplies = speakReplies }
+    }
+
+    /// Which surface this is, so the brain answers for it (routes/live.py _VIEWING).
+    var client = "iphone"
+
+    private let link = LiveLink()
+    private let audio = VoiceAudio()
+    private let camera = CameraGrabber()
+    private var jarvisTurn: Int?          // index of the reply being streamed into
+    private var typed: [String] = []      // typed turns already shown, so "heard" doesn't repeat them
+    private var hasConnected = false
+    private var retryDelay: TimeInterval = 1
+    private var retryTask: Task<Void, Never>?
+    private var pairingTask: Task<Void, Never>?
+
+    var inConversation: Bool { state != "idle" }
+
+    init() {
+        link.onEvent = { [weak self] event in
+            MainActor.assumeIsolated { self?.handle(event) }
+        }
+        audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
+        if Settings.token != nil { connect() }
+    }
+
+    // MARK: pairing
+
+    func pair() {
+        pairingTask?.cancel()
+        pairingTask = Task {
+            do {
+                let request = try await Pairing.request(name: "Jarvis iPhone")
+                phase = .pairing(code: request.code)
+                let deadline = Date().addingTimeInterval(TimeInterval(request.expires_in))
+                while !Task.isCancelled && Date() < deadline {
+                    try await Task.sleep(for: .seconds(2))
+                    let result = try await Pairing.poll(request)
+                    switch result.status {
+                    case "approved":
+                        Settings.token = result.token
+                        connect()
+                        return
+                    case "pending":
+                        continue
+                    default:
+                        phase = .failed("Pairing \(result.status). Try again.")
+                        return
+                    }
+                }
+                if !Task.isCancelled { phase = .failed("The code expired. Try again.") }
+            } catch is CancellationError {
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func unpair() {
+        link.disconnect()
+        audio.stop()
+        Settings.token = nil
+        state = "idle"
+        hasConnected = false
+        phase = .unpaired
+    }
+
+    // MARK: connection
+
+    func connect() {
+        retryTask?.cancel()
+        guard Settings.token != nil else { phase = .unpaired; return }
+        if phase != .ready { phase = .connecting }
+        link.connect(client: client)
+    }
+
+    /// Back in the foreground: reconnect if the socket went away while suspended.
+    func resume() {
+        if Settings.token != nil && !link.isOpen { connect() }
+    }
+
+    private func scheduleRetry() {
+        retryTask?.cancel()
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 30)
+        retryTask = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            if !Task.isCancelled { connect() }
+        }
+    }
+
+    // MARK: talking
+
+    func toggleConversation() {
+        inConversation ? endConversation() : startConversation()
+    }
+
+    func startConversation() {
+        Task {
+            guard await AVAudioApplication.requestRecordPermission() else {
+                note("Jarvis needs the microphone. Turn it on in Settings > Jarvis.")
+                return
+            }
+            do {
+                try audio.start()
+            } catch {
+                note("The microphone wouldn't start: \(error.localizedDescription)")
+                return
+            }
+            audio.sending = true
+            link.send(["type": "start"])
+        }
+    }
+
+    func endConversation() {
+        audio.sending = false
+        link.send(["type": "end"])
+    }
+
+    func send(text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        items.append(ChatItem(who: .me, text: text))
+        typed.append(text)
+        jarvisTurn = nil
+        link.send(["type": "text", "text": text])
+    }
+
+    // MARK: events
+
+    private func handle(_ event: LiveLink.Event) {
+        switch event {
+        case .open:
+            phase = .ready
+            hasConnected = true
+            retryDelay = 1
+        case .closed(let code, let reason):
+            audio.sending = false
+            state = "idle"
+            hearing = false
+            switch code {
+            case 4401:
+                Settings.token = nil
+                phase = .unpaired
+                note("Jarvis no longer recognises this phone. Pair it again.")
+            case 4503:
+                phase = .failed("Jarvis's speech-to-text isn't running on the server.")
+            default:
+                // Once it has worked, a drop just reconnects behind the chat; a first
+                // connection that fails says why.
+                phase = hasConnected ? .connecting : .failed(reason.isEmpty ? "Can't reach Jarvis." : reason)
+                scheduleRetry()
+            }
+        case .say(let seq, let text, let wav):
+            print("[live] say seq=\(seq) wav=\(wav?.count ?? -1) speak=\(speakReplies) text=\(text.prefix(40))")
+            if !text.isEmpty {
+                if let i = jarvisTurn, items.indices.contains(i) {
+                    items[i].text += " " + text
+                } else {
+                    items.append(ChatItem(who: .jarvis, text: text))
+                    jarvisTurn = items.count - 1
+                }
+            }
+            if let wav, speakReplies {
+                audio.play(wav: wav) { [weak self] in self?.link.send(["type": "played", "seq": seq]) }
+            } else {
+                link.send(["type": "played", "seq": seq])
+            }
+        case .message(let json):
+            message(json)
+        }
+    }
+
+    private func message(_ json: [String: Any]) {
+        print("[live] \(json["type"] ?? "?") \(json["type"] as? String == "ready" ? json : [:])")
+        if json["type"] as? String == "ready", json["voice"] as? Bool == false {
+            note("Jarvis's voice is off on the server, so replies come as text only.")
+        }
+        switch json["type"] as? String {
+        case "state":
+            state = json["state"] as? String ?? "idle"
+            if state != "listening" { hearing = false }
+            if state == "idle" { audio.sending = false }
+        case "hearing":
+            hearing = true
+        case "heard":
+            hearing = false
+            jarvisTurn = nil
+            let text = json["text"] as? String ?? ""
+            if let i = typed.firstIndex(of: text) {
+                typed.remove(at: i)            // a typed turn coming back: already on screen
+            } else if !text.isEmpty {
+                items.append(ChatItem(who: .me, text: text))
+            }
+        case "stop_audio":
+            audio.stopPlayback()
+        case "ended":
+            audio.sending = false
+            state = "idle"
+        case "card":
+            card = Card(json)
+        case "look":
+            let id = json["id"] as? Int ?? 0
+            Task {
+                guard let jpeg = await camera.capture() else { return }
+                link.send(["type": "frame", "id": id, "jpeg": jpeg.base64EncodedString()])
+            }
+        default:
+            break       // ready, and the Quest's headset commands
+        }
+    }
+
+    private func note(_ text: String) {
+        items.append(ChatItem(who: .note, text: text))
+    }
+}

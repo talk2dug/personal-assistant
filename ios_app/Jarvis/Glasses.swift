@@ -201,13 +201,45 @@ final class Glasses: ObservableObject {
         render()
     }
 
+    // MARK: navigation (Navigation.swift)
+
+    /// While directions run: the next turn when it's near, nothing otherwise.
+    private var navigating = false
+    private var navCard: NavCard?
+
+    func showNavigation(active: Bool, card: NavCard?) {
+        navigating = active
+        navCard = card
+        render()
+    }
+
     private func render() {
         guard displayReady, let display else { return }
-        let card = lastCard ?? (state: "idle", heard: "", reply: "", talking: false)
         if sending { resend = true; return }
         sending = true
+        let card = lastCard ?? (state: "idle", heard: "", reply: "", talking: false)
+        let view: FlexBox?
+        if let nav = navCard {
+            view = Self.turnCard(nav)
+        } else if navigating && !card.talking {
+            view = nil                      // between turns: keep his view clear
+        } else {
+            view = conversationCard(card)
+        }
+        Task {
+            do {
+                if let view { try await display.send(view) } else { try await display.clearDisplay() }
+            } catch {
+                print("[glasses] display send: \(error)")
+            }
+            sending = false
+            if resend { resend = false; render() }
+        }
+    }
+
+    private func conversationCard(_ card: (state: String, heard: String, reply: String, talking: Bool)) -> FlexBox {
         let onTalk = self.onTalk
-        let view = FlexBox(direction: .column, spacing: 8) {
+        return FlexBox(direction: .column, spacing: 8) {
             Text("Jarvis · \(Self.label(card.state))", style: .heading)
             if !card.heard.isEmpty {
                 Text(Self.clip(card.heard, 90), style: .meta, color: .secondary)
@@ -224,11 +256,25 @@ final class Glasses: ObservableObject {
         }
         .padding(20)
         .background(.card)
-        Task {
-            do { try await display.send(view) } catch { print("[glasses] display send: \(error)") }
-            sending = false
-            if resend { resend = false; render() }
+    }
+
+    /// Glanceable: the arrow, how far, onto what. Nothing to read twice.
+    private static func turnCard(_ nav: NavCard) -> FlexBox {
+        FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
+            if let arrow = nav.arrow {
+                Image(image: arrow, sizePreset: .icon)
+            }
+            FlexBox(direction: .column, spacing: 4) {
+                Text(nav.distance, style: .heading)
+                Text(clip(nav.instruction, 60), style: .body)
+                if !nav.eta.isEmpty {
+                    Text(nav.eta, style: .meta, color: .secondary)
+                }
+            }
+            .flexShrink(1)
         }
+        .padding(20)
+        .background(.card)
     }
 
     private static func label(_ state: String) -> String {

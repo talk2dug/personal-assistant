@@ -34,6 +34,7 @@ struct RootView: View {
             TabView {
                 Tab("Talk", systemImage: "waveform") { ChatView() }
                 Tab("Today", systemImage: "calendar") { TodayView() }
+                Tab("Drive", systemImage: "car") { DriveView(navigator: model.navigator) }
                 Tab("Home", systemImage: "house") { HomeView() }
                 Tab("Printers", systemImage: "printer") { PrintersView() }
             }

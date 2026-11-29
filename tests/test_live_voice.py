@@ -10,6 +10,7 @@ import time
 import wave
 
 import numpy as np
+import pytest
 
 from assistant.core import live_voice
 from assistant.core.live_voice import Endpointer, LiveSession, clean_transcript, is_goodbye
@@ -446,6 +447,24 @@ def test_a_look_with_no_frame_tells_the_brain_it_cant_see(monkeypatch):
         assert asked == ["What is this?" + live_voice.NO_FRAME_NOTE]
         await h.session.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("said,command", [
+    ("Take me to Home Depot", "navigate:home depot"),
+    ("navigate to 123 Main Street", "navigate:123 main street"),
+    ("Jarvis, get me directions to the Short Pump mall.", "navigate:short pump mall"),
+    ("directions to Short Pump mall please", "navigate:short pump mall"),
+    ("stop navigation", "navigate_stop"),
+    ("cancel the directions", "navigate_stop"),
+    ("what's the weather", None),
+])
+def test_phone_commands(said, command):
+    got = live_voice.match_phone_command(said)
+    assert (got[0] if got else None) == command
+
+
+def test_the_quest_doesnt_take_phone_commands():
+    assert live_voice.match_command("take me to Home Depot") is None
 
 
 def test_a_card_staged_by_show_content_is_sent_after_the_turn():

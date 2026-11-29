@@ -53,6 +53,8 @@
 	<string>Jarvis uses Bluetooth to reach your Meta glasses.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>When you ask Jarvis to look at something, he takes one photo with the camera.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Jarvis uses your location for turn-by-turn directions while they're running.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jarvis listens while a conversation is open, so you can talk to him.</string>
 	<key>UIBackgroundModes</key>
@@ -62,6 +64,7 @@
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
 		<string>external-accessory</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

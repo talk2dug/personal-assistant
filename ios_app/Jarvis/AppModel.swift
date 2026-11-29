@@ -67,6 +67,7 @@ final class AppModel: ObservableObject {
         }
     }
     let glasses = Glasses()
+    let navigator = Navigator()
 
     /// Which surface this is, so the brain answers for it (routes/live.py _VIEWING).
     var client: String { glassesMode ? "glasses" : "iphone" }
@@ -90,6 +91,8 @@ final class AppModel: ObservableObject {
         }
         audio.onPCM = { [weak link] pcm in link?.send(audio: pcm) }
         glasses.onTalk = { [weak self] in self?.toggleConversation() }
+        navigator.onCard = { [weak self] active, card in self?.glasses.showNavigation(active: active, card: card) }
+        navigator.audioBusy = { [weak self] in self?.audio.isRunning ?? false }
         PushDelegate.onOpen = { [weak self] body in self?.note("🔔 \(body)") }
         if Settings.token != nil { connect() }
         glasses.keepConnected(glassesMode)
@@ -267,6 +270,15 @@ final class AppModel: ObservableObject {
                 typed.remove(at: i)            // a typed turn coming back: already on screen
             } else if !text.isEmpty {
                 items.append(ChatItem(who: .me, text: text))
+            }
+        case "command":
+            // The phone's own commands (live_voice.PHONE_COMMANDS); the Quest's are ignored.
+            let name = json["name"] as? String ?? ""
+            if name.hasPrefix("navigate:") {
+                let place = String(name.dropFirst("navigate:".count))
+                Task { await navigator.start(place) }
+            } else if name == "navigate_stop" {
+                navigator.stop()
             }
         case "stop_audio":
             audio.stopPlayback()

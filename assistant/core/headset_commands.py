@@ -11,15 +11,17 @@ bridge forwards its calls there) -- so a lock and two dicts are the whole channe
 """
 import threading
 
-from .live_voice import _COMMAND_RES
+from .live_voice import _COMMAND_RES, _PHONE_RES
 
 _lock = threading.Lock()
 _sessions: dict[int, int] = {}          # user id -> open headset sessions
 _queued: dict[int, list[str]] = {}
 
-NAMES = [name for name, _, _ in _COMMAND_RES]
-# The ones whose spoken form carries a value ("set up the BUILD mat", "find part 18 INCH CHANNEL").
-TAKES_ARG = {name for name, regex, _ in _COMMAND_RES if regex.groups}
+# The Quest's commands, then the iPhone app's (navigate / navigate_stop): every live client
+# gets whatever is queued and ignores the names that aren't its own.
+NAMES = [name for name, _, _ in _COMMAND_RES + _PHONE_RES]
+# The ones whose spoken form carries a value ("set up the BUILD mat", "navigate to HOME DEPOT").
+TAKES_ARG = {name for name, regex, _ in _COMMAND_RES + _PHONE_RES if regex.groups}
 
 
 def connected(user_id: int) -> None:

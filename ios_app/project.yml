@@ -36,7 +36,8 @@ targets:
         CFBundleDisplayName: Jarvis
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral, external-accessory]
+        UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral, external-accessory, location]
+        NSLocationWhenInUseUsageDescription: "Jarvis uses your location for turn-by-turn directions while they're running."
         # The glasses' camera over Bluetooth Classic (Meta DAT SDK's optional path), not the Wi-Fi
         # network the glasses host: over Wi-Fi iOS asked to join the glasses' network on every
         # look. Meta avoids this path for App Store apps (MFi review); this app is never submitted.

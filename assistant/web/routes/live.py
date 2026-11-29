@@ -18,7 +18,7 @@ import numpy as np
 
 from ...core import db, headset_commands, paired_devices, studio_voice, ui_content
 from ...core.engine import handle_message
-from ...core.live_voice import LiveSession, load_vad
+from ...core.live_voice import LiveSession, load_vad, match_phone_command
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["live"])
@@ -71,7 +71,10 @@ _VIEWING = {
     "iphone": ("his iPhone, in the Jarvis app. He may be talking or typing. Anything you put up with "
                "show_content appears as a card on his phone screen, so put lists, numbers and details "
                "there and keep what you say short. The headset commands (desk, board, canvas, studio, "
-               "mats, media, rover) do nothing here -- don't run them. When a question is about "
+               "mats, media, rover) do nothing here -- don't run them. Turn-by-turn driving "
+               "directions do work: headset_command navigate with the destination as arg (a place "
+               "name or address; the phone finds it with Apple Maps near him) starts them, "
+               "navigate_stop ends them. When a question is about "
                "something in front of him, a photo from the phone's back camera is attached"),
     # The same app paired with his Meta Ray-Ban Display glasses: voice in his ear, the camera
     # on his face, a small display.
@@ -79,8 +82,11 @@ _VIEWING = {
                 "and he can't easily read long text, so answer in a sentence or two. A card from "
                 "show_content shows on the glasses' small display -- keep its title and body very "
                 "short. The headset commands (desk, board, canvas, studio, mats, media, rover) do "
-                "nothing here -- don't run them. When a question is about something in front of him, "
-                "a photo from the glasses' camera is attached"),
+                "nothing here -- don't run them. Turn-by-turn driving directions do work, spoken in "
+                "his ear with the next turn on the display: headset_command navigate with the "
+                "destination as arg (a place name or address; the phone finds it with Apple Maps "
+                "near him) starts them, navigate_stop ends them. When a question is about something "
+                "in front of him, a photo from the glasses' camera is attached"),
 }
 
 
@@ -182,6 +188,7 @@ async def live(ws: WebSocket):
         end_silence_ms=getattr(cfg, "live_end_silence_ms", 600),
         idle_timeout=getattr(cfg, "live_idle_timeout_seconds", 600),
         look_timeout=GLASSES_LOOK_TIMEOUT_S if ws.query_params.get("client") == "glasses" else None,
+        match=match_phone_command if ws.query_params.get("client") in _VIEWING else None,
     )
     await ws.send_json({"type": "ready", "who": who, "sample_rate": 16000, "voice": synthesize is not None})
     headset_commands.connected(user_id)

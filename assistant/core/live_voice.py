@@ -385,6 +385,39 @@ def match_command(text: str) -> tuple[str, str] | None:
     return None
 
 
+# --- the phone and glasses' own commands ----------------------------------------------------
+# Turn-by-turn driving directions run on the iPhone (ios_app/Jarvis/Navigation.swift: Apple
+# Maps routing, spoken turns in the glasses, a turn card on their display). Said plainly, they
+# start at once, without a trip through the brain; the brain sends the same commands with
+# headset_command for anything worded differently.
+PHONE_COMMANDS = [
+    ("navigate",
+     r"(?:navigate|take me|drive me|get me|route me|(?:give|get) me directions|(?:get )?directions) "
+     r"(?:to|for) (?:the )?([a-z0-9'][a-z0-9' ]*?)",
+     "Directions to {arg}, sir."),
+    ("navigate_stop",
+     r"(?:stop|end|cancel|turn off|quit) (?:the )?(?:navigation|navigating|directions|route)",
+     "Directions off, sir."),
+]
+_PHONE_RES = [(name, re.compile(rf"^(?:(?:{_CMD_FILLERS}) )*(?:{pattern})(?: (?:{_CMD_FILLERS}))*$"), reply)
+              for name, pattern, reply in PHONE_COMMANDS]
+
+
+def match_phone_command(text: str) -> tuple[str, str] | None:
+    """match_command for the iPhone app and glasses: navigation, not the headset's commands."""
+    words = re.sub(r"[^a-z0-9' ]+", " ", (text or "").lower().replace("\u2019", "'"))
+    words = re.sub(r"\s+", " ", words).strip()
+    for name, regex, reply in _PHONE_RES:
+        m = regex.match(words)
+        if m:
+            arg = next((g for g in m.groups() if g), None)
+            if arg:
+                arg = arg.strip()
+                return f"{name}:{arg}", reply.replace("{arg}", arg.title())
+            return name, reply
+    return None
+
+
 # --- looking --------------------------------------------------------------------------------
 # A question that needs Jarvis's eyes gets one frame from the headset camera attached, taken
 # the moment he asks -- "what pins does this sensor need?". Only on wording that points at
@@ -505,9 +538,12 @@ class LiveSession:
     def __init__(self, *, transcribe, respond, synthesize, send_json, send_bytes, record, amend,
                  vad=None, end_silence_ms: int = END_SILENCE_MS, idle_timeout: float = IDLE_TIMEOUT_S,
                  clock=time.monotonic, pop_card=None, respond_private=None, private_mode=None,
-                 drain_commands=None, instant=None, look_timeout: float | None = None):
+                 drain_commands=None, instant=None, look_timeout: float | None = None, match=None):
         self._transcribe = transcribe       # float32 samples -> text
         self._instant = instant             # text -> spoken reply if it was an instant edit (studio), else None
+        # text -> (command, reply) | None. The Quest's commands by default; the phone and glasses
+        # have their own (match_phone_command) -- "take me to..." means nothing to the headset.
+        self._match = match or match_command
         self._respond = respond             # (text, on_text, cancel, image_jpeg|None) -> reply text
         self._pop_card = pop_card           # () -> {"kind": ..., ...} staged by show_content, or None
         self._drain_commands = drain_commands   # () -> headset commands the brain queued (headset_command)
@@ -661,7 +697,7 @@ class LiveSession:
                 if is_goodbye(text):
                     await self._goodbye(text)
                     continue
-                command = match_command(text)
+                command = self._match(text)
                 if command is not None:
                     await self._command(text, *command)
                     continue

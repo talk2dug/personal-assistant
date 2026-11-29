@@ -19,11 +19,25 @@ struct JarvisApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @StateObject private var boardModel = BoardModel()
 
     var body: some View {
         switch model.phase {
         case .ready, .connecting:
-            ChatView()
+            TabView {
+                Tab("Talk", systemImage: "waveform") { ChatView() }
+                Tab("Today", systemImage: "calendar") { TodayView() }
+                Tab("Home", systemImage: "house") { HomeView() }
+                Tab("Printers", systemImage: "printer") { PrintersView() }
+            }
+            .environmentObject(boardModel)
+            .task {
+                // The board behind Today and Home, every minute like the glasses.
+                while !Task.isCancelled {
+                    await boardModel.refresh()
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
         default:
             PairingView()
         }

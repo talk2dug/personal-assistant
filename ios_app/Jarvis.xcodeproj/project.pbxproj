@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E4BAE2FD33F4942792F19A /* BoardViews.swift */; };
+		53CC517EB6684C2E8691AC55 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6576FD05129D818EE81C9231 /* API.swift */; };
 		5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65447B9E4C38A85B4132FD /* JarvisApp.swift */; };
 		60787312E380BFCE4C6BD41A /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */; };
 		70E3761FEEF354C337FA5FDD /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A5611D71E39DDE084B947A8 /* AppModel.swift */; };
@@ -18,7 +20,9 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		26E4BAE2FD33F4942792F19A /* BoardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardViews.swift; sourceTree = "<group>"; };
 		3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		6576FD05129D818EE81C9231 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		81068AE3468C0C478822CE82 /* VoiceAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudio.swift; sourceTree = "<group>"; };
 		8A5611D71E39DDE084B947A8 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		949FBCF46D93A77A62D3216F /* CameraGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraGrabber.swift; sourceTree = "<group>"; };
@@ -50,7 +54,9 @@
 		FC737B8F8A91C66ADA6702EE /* Jarvis */ = {
 			isa = PBXGroup;
 			children = (
+				6576FD05129D818EE81C9231 /* API.swift */,
 				8A5611D71E39DDE084B947A8 /* AppModel.swift */,
+				26E4BAE2FD33F4942792F19A /* BoardViews.swift */,
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
 				BD65447B9E4C38A85B4132FD /* JarvisApp.swift */,
@@ -122,7 +128,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				53CC517EB6684C2E8691AC55 /* API.swift in Sources */,
 				70E3761FEEF354C337FA5FDD /* AppModel.swift in Sources */,
+				0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */,
 				EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */,
 				5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */,
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,

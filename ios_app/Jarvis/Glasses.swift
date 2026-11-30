@@ -431,9 +431,14 @@ final class Glasses: ObservableObject {
             stream.photoDataPublisher.listen { photo in
                 Task { @MainActor in box.finish(photo.data) }
             }.store(in: tokens)
+            // The still photo can fail on the glasses (photoCaptureFailed); a frame from the video
+            // stream is the fallback, so keep the latest one.
+            stream.videoFramePublisher.listen { frame in
+                Task { @MainActor in box.frame(frame) }
+            }.store(in: tokens)
             stream.errorPublisher.listen { error in
                 print("[glasses] stream error: \(error)")
-                Task { @MainActor in box.finish(nil) }
+                Task { @MainActor in box.photoFailed() }
             }.store(in: tokens)
             stream.statePublisher.listen { state in
                 Task { @MainActor in
@@ -441,7 +446,7 @@ final class Glasses: ObservableObject {
                     box.asked = true
                     if !stream.capturePhoto(format: .jpeg) {
                         try? await Task.sleep(for: .milliseconds(500))
-                        if !stream.capturePhoto(format: .jpeg) { box.finish(nil) }
+                        if !stream.capturePhoto(format: .jpeg) { box.photoFailed() }
                     }
                 }
             }.store(in: tokens)
@@ -463,9 +468,31 @@ final class Glasses: ObservableObject {
 private final class PhotoBox {
     var continuation: CheckedContinuation<Data?, Never>?
     var asked = false
+    private var latest: VideoFrame?
+    private var wantFrame = false
 
     func finish(_ data: Data?) {
         continuation?.resume(returning: data)
         continuation = nil
+    }
+
+    func frame(_ frame: VideoFrame) {
+        latest = frame
+        if wantFrame { useFrame() }
+    }
+
+    /// The still photo failed: send the latest video frame, or the next one to arrive (the
+    /// 14 s timeout still ends the wait if none ever does).
+    func photoFailed() {
+        guard continuation != nil else { return }
+        wantFrame = true
+        if latest != nil { useFrame() }
+    }
+
+    private func useFrame() {
+        guard let latest, let jpeg = latest.makeUIImage()?.jpegData(compressionQuality: 0.85) else { return }
+        print("[glasses] look: using a video frame instead of a photo")
+        wantFrame = false
+        finish(jpeg)
     }
 }

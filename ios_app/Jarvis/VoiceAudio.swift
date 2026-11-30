@@ -103,6 +103,19 @@ final class VoiceAudio {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    /// Tear the audio down and bring it back, keeping `sending`. The glasses' camera stream takes
+    /// over their Bluetooth link; when it stops, the headset audio doesn't come back on its own and
+    /// the engine (still "running", no route change) plays into nothing.
+    func reset() {
+        guard engine.isRunning else { return }
+        print("[audio] reset after the glasses' camera")
+        engine.inputNode.removeTap(onBus: 0)
+        player.stop()
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(false)
+        do { try start() } catch { print("[audio] engine wouldn't restart: \(error)") }
+    }
+
     /// A route change (AirPods in, a call) stops the engine; bring it back as it was.
     private func restart() {
         print("[audio] configuration changed, engine running=\(engine.isRunning)")

@@ -308,8 +308,15 @@ final class AppModel: ObservableObject {
                 // On the glasses, what he's looking at is their camera, never the phone's.
                 // No glasses connected in glasses mode: no photo, and Jarvis answers without one.
                 let jpeg = glassesMode ? await glasses.capturePhoto() : await camera.capture()
-                guard let jpeg else { return }
-                link.send(["type": "frame", "id": id, "jpeg": jpeg.base64EncodedString()])
+                if glassesMode {
+                    // The camera stream had the glasses' Bluetooth link; give the headset audio a
+                    // moment to come back, then rebuild it so his answer is heard.
+                    try? await Task.sleep(for: .milliseconds(300))
+                    audio.reset()
+                }
+                // No photo: say so at once (an empty frame), so Jarvis doesn't sit out his timeout.
+                if jpeg == nil { print("[live] look \(id): no photo (\(glassesMode ? "glasses: \(glasses.status)" : "phone camera"))") }
+                link.send(["type": "frame", "id": id, "jpeg": jpeg?.base64EncodedString() ?? ""])
             }
         default:
             break       // ready, and the Quest's headset commands

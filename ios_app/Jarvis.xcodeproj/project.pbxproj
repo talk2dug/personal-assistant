@@ -10,13 +10,16 @@
 		0224E009DED7FCD62956F84E /* ObjectScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EEA7F251A4CFC5DFD42D8C0 /* ObjectScanner.swift */; };
 		07E7F32B3857ED215DE59FBE /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = BB569DD831FF35C7FD86E8EA /* MWDATCore */; };
 		0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E4BAE2FD33F4942792F19A /* BoardViews.swift */; };
+		14C75C05A4D86C2C06741AB8 /* FleetModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0221F05E76F3A7673FB5895 /* FleetModel.swift */; };
 		151C79E7782E65B01FBCCA80 /* MeshExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0204F7421A726FDAD3C780A7 /* MeshExport.swift */; };
 		241C874855B0285B19D98501 /* Glasses.swift in Sources */ = {isa = PBXBuildFile; fileRef = B842229ACC883E51D9D9BEE6 /* Glasses.swift */; };
 		250F3CDEDAC9B3E2CD64A554 /* DriveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A853BFE049F9ED26231892C8 /* DriveView.swift */; };
 		3015D2747EDF12DC6AAE3441 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F37772DC63AF50B9A8BC01B /* Navigation.swift */; };
+		3667D08D91CE0259C17A1D10 /* ScanMapsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89504C3A381AE2153D40339 /* ScanMapsView.swift */; };
 		3B74EDDA96C4B2CCCE27E7F1 /* OccupancyGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */; };
 		53CC517EB6684C2E8691AC55 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6576FD05129D818EE81C9231 /* API.swift */; };
 		5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65447B9E4C38A85B4132FD /* JarvisApp.swift */; };
+		5ED62223DD5E0E50DA91D775 /* RoversView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAB9618F37B9B54B20EDE29 /* RoversView.swift */; };
 		60787312E380BFCE4C6BD41A /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */; };
 		6EE49F225416429E3A123DB3 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BFE880A18D8A73B61D2F2D /* Push.swift */; };
 		70E3761FEEF354C337FA5FDD /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A5611D71E39DDE084B947A8 /* AppModel.swift */; };
@@ -27,6 +30,7 @@
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
 		B3697B4429963BD326483EA8 /* Guidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */; };
 		BD96C240F099776AA3E5CC0E /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */; };
+		DA210074FD6FF26A94AEA53A /* MjpegView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */; };
 		DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 8F674BA459C0283016D72F51 /* MWDATCamera */; };
 		E71D7F5DC5DE68B7DC2D35B7 /* AreaScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7469E043C1A2EFFAA5D0A5 /* AreaScanner.swift */; };
 		EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD96D204070BB751AB91F392 /* Pairing.swift */; };
@@ -37,10 +41,12 @@
 
 /* Begin PBXFileReference section */
 		0204F7421A726FDAD3C780A7 /* MeshExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshExport.swift; sourceTree = "<group>"; };
+		0AAB9618F37B9B54B20EDE29 /* RoversView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoversView.swift; sourceTree = "<group>"; };
 		0F37772DC63AF50B9A8BC01B /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OccupancyGrid.swift; sourceTree = "<group>"; };
 		26E4BAE2FD33F4942792F19A /* BoardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardViews.swift; sourceTree = "<group>"; };
 		3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MjpegView.swift; sourceTree = "<group>"; };
 		562596B08861F10BFC3C88D8 /* RoomScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomScanner.swift; sourceTree = "<group>"; };
 		6576FD05129D818EE81C9231 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		7948FBACBC861221BCB2E94D /* ScanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanStore.swift; sourceTree = "<group>"; };
@@ -59,6 +65,8 @@
 		D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		D758DDA5F42A49B6CB275DED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DE8C9A007C87F3CF88454189 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
+		E0221F05E76F3A7673FB5895 /* FleetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetModel.swift; sourceTree = "<group>"; };
+		E89504C3A381AE2153D40339 /* ScanMapsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMapsView.swift; sourceTree = "<group>"; };
 		F2EA89B09E63D9954B6EA5A4 /* Jarvis.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FD3C7DF95A35479AFEA667BC /* LiveLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLink.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -103,6 +111,7 @@
 				26E4BAE2FD33F4942792F19A /* BoardViews.swift */,
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
 				A853BFE049F9ED26231892C8 /* DriveView.swift */,
+				E0221F05E76F3A7673FB5895 /* FleetModel.swift */,
 				B842229ACC883E51D9D9BEE6 /* Glasses.swift */,
 				CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
@@ -110,12 +119,15 @@
 				BD65447B9E4C38A85B4132FD /* JarvisApp.swift */,
 				FD3C7DF95A35479AFEA667BC /* LiveLink.swift */,
 				0204F7421A726FDAD3C780A7 /* MeshExport.swift */,
+				4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */,
 				0F37772DC63AF50B9A8BC01B /* Navigation.swift */,
 				8EEA7F251A4CFC5DFD42D8C0 /* ObjectScanner.swift */,
 				2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */,
 				BD96D204070BB751AB91F392 /* Pairing.swift */,
 				A4BFE880A18D8A73B61D2F2D /* Push.swift */,
 				562596B08861F10BFC3C88D8 /* RoomScanner.swift */,
+				0AAB9618F37B9B54B20EDE29 /* RoversView.swift */,
+				E89504C3A381AE2153D40339 /* ScanMapsView.swift */,
 				7948FBACBC861221BCB2E94D /* ScanStore.swift */,
 				D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */,
 				3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */,
@@ -198,17 +210,21 @@
 				0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */,
 				EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */,
 				250F3CDEDAC9B3E2CD64A554 /* DriveView.swift in Sources */,
+				14C75C05A4D86C2C06741AB8 /* FleetModel.swift in Sources */,
 				241C874855B0285B19D98501 /* Glasses.swift in Sources */,
 				B3697B4429963BD326483EA8 /* Guidance.swift in Sources */,
 				5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */,
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,
 				151C79E7782E65B01FBCCA80 /* MeshExport.swift in Sources */,
+				DA210074FD6FF26A94AEA53A /* MjpegView.swift in Sources */,
 				3015D2747EDF12DC6AAE3441 /* Navigation.swift in Sources */,
 				0224E009DED7FCD62956F84E /* ObjectScanner.swift in Sources */,
 				3B74EDDA96C4B2CCCE27E7F1 /* OccupancyGrid.swift in Sources */,
 				EB00DFA54A3A2C87488038F2 /* Pairing.swift in Sources */,
 				6EE49F225416429E3A123DB3 /* Push.swift in Sources */,
 				955A903C1283D576A81DCA2C /* RoomScanner.swift in Sources */,
+				5ED62223DD5E0E50DA91D775 /* RoversView.swift in Sources */,
+				3667D08D91CE0259C17A1D10 /* ScanMapsView.swift in Sources */,
 				90904B1C9C62235BCF51600F /* ScanStore.swift in Sources */,
 				BD96C240F099776AA3E5CC0E /* ScanView.swift in Sources */,
 				60787312E380BFCE4C6BD41A /* Settings.swift in Sources */,

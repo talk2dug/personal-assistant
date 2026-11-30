@@ -55,6 +55,8 @@ targets:
           MetaAppID: "0"
           ClientToken: ""
           TeamID: $(DEVELOPMENT_TEAM)
+        # The Rovers screen talks to the cockpit Pi and the vehicles directly on the field Wi-Fi.
+        NSLocalNetworkUsageDescription: "Jarvis connects to your rovers and the cockpit on the local Wi-Fi for their cameras, telemetry and missions."
         NSBluetoothAlwaysUsageDescription: "Jarvis uses Bluetooth to reach your Meta glasses."
         NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
         NSCameraUsageDescription: "Jarvis uses the camera when you ask him to look at something, and for LiDAR scans of rooms, areas and objects."

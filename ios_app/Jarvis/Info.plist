@@ -55,6 +55,8 @@
 	<string>Jarvis uses Bluetooth to reach your Meta glasses.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Jarvis uses the camera when you ask him to look at something, and for LiDAR scans of rooms, areas and objects.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Jarvis connects to your rovers and the cockpit on the local Wi-Fi for their cameras, telemetry and missions.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Jarvis uses your location for turn-by-turn directions while they're running.</string>
 	<key>NSMicrophoneUsageDescription</key>

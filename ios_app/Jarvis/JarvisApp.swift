@@ -29,6 +29,19 @@ struct RootView: View {
     @StateObject private var boardModel = BoardModel()
 
     var body: some View {
+        #if DEBUG
+        // Simulator testing without pairing: launch with SIMCTL_CHILD_JARVIS_SCREEN=rovers.
+        if ProcessInfo.processInfo.environment["JARVIS_SCREEN"] == "rovers" {
+            RoversView()
+        } else {
+            main
+        }
+        #else
+        main
+        #endif
+    }
+
+    @ViewBuilder private var main: some View {
         switch model.phase {
         case .ready, .connecting:
             TabView {
@@ -38,6 +51,12 @@ struct RootView: View {
                 Tab("Home", systemImage: "house") { HomeView() }
                 Tab("Printers", systemImage: "printer") { PrintersView() }
                 Tab("Scan", systemImage: "camera.metering.matrix") { ScanView() }
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    // The iPad does more than the phone (his call, 2026-11-29): its own screens live here.
+                    TabSection("iPad") {
+                        Tab("Rovers", systemImage: "car.rear.and.tire.marks") { RoversView() }
+                    }
+                }
             }
             // A tab bar on the iPhone; on the iPad a top bar that opens into a sidebar.
             .tabViewStyle(.sidebarAdaptable)

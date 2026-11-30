@@ -30,9 +30,11 @@ struct RootView: View {
 
     var body: some View {
         #if DEBUG
-        // Simulator testing without pairing: launch with SIMCTL_CHILD_JARVIS_SCREEN=rovers.
+        // Simulator testing without pairing: launch with SIMCTL_CHILD_JARVIS_SCREEN=rovers or studio.
         if ProcessInfo.processInfo.environment["JARVIS_SCREEN"] == "rovers" {
             RoversView()
+        } else if ProcessInfo.processInfo.environment["JARVIS_SCREEN"] == "studio" {
+            StudioView()
         } else {
             main
         }
@@ -55,6 +57,7 @@ struct RootView: View {
                     // The iPad does more than the phone (his call, 2026-11-29): its own screens live here.
                     TabSection("iPad") {
                         Tab("Rovers", systemImage: "car.rear.and.tire.marks") { RoversView() }
+                        Tab("Studio", systemImage: "cube.transparent") { StudioView() }
                     }
                 }
             }

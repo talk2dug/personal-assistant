@@ -23,6 +23,10 @@ enum Settings {
 
     static var token: String? {
         get {
+            #if DEBUG
+            // Simulator testing against a local JarvisWeb: SIMCTL_CHILD_JARVIS_TEST_TOKEN=<token>.
+            if let test = ProcessInfo.processInfo.environment["JARVIS_TEST_TOKEN"], !test.isEmpty { return test }
+            #endif
             let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                         kSecAttrAccount as String: account,
                                         kSecReturnData as String: true]

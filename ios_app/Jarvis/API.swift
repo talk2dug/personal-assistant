@@ -24,6 +24,20 @@ enum API {
         try await send(path, method: "POST", body: body)
     }
 
+    /// base + path, keeping any "?query" in the path (appending(path:) would percent-encode the "?").
+    static func url(_ base: URL, _ path: String) -> URL {
+        let parts = path.split(separator: "?", maxSplits: 1)
+        let url = base.appending(path: String(parts[0]))
+        guard parts.count == 2, var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        c.percentEncodedQuery = String(parts[1])
+        return c.url ?? url
+    }
+
+    /// Raw bytes (a GLB, a camera snapshot).
+    static func data(_ path: String) async throws -> Data {
+        try await send(path, method: "GET", body: nil)
+    }
+
     @discardableResult
     static func delete(_ path: String) async throws -> Data {
         try await send(path, method: "DELETE", body: nil)
@@ -32,7 +46,7 @@ enum API {
     /// Streams a file as the raw request body (LiDAR meshes can be hundreds of MB).
     static func upload(_ path: String, file: URL) async throws {
         guard let base = Settings.baseURL, let token = Settings.token else { throw Failure.notPaired }
-        var request = URLRequest(url: base.appending(path: path), timeoutInterval: 600)
+        var request = URLRequest(url: url(base, path), timeoutInterval: 600)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -47,16 +61,16 @@ enum API {
     /// A URL that carries the token in the query, for images (AsyncImage can't set headers).
     static func mediaURL(_ path: String) -> URL? {
         guard let base = Settings.baseURL, let token = Settings.token,
-              var parts = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)
+              var parts = URLComponents(url: url(base, path), resolvingAgainstBaseURL: false)
         else { return nil }
-        parts.queryItems = [URLQueryItem(name: "token", value: token),
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "token", value: token),
                             URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         return parts.url
     }
 
     private static func send(_ path: String, method: String, body: [String: Any]?) async throws -> Data {
         guard let base = Settings.baseURL, let token = Settings.token else { throw Failure.notPaired }
-        var request = URLRequest(url: base.appending(path: path), timeoutInterval: 20)
+        var request = URLRequest(url: url(base, path), timeoutInterval: 20)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -153,6 +167,7 @@ struct Board: Decodable {
 
 struct Fleet: Decodable {
     let printers: [Printer]
+    let materials: [String]?
 }
 
 struct Printer: Decodable, Identifiable {

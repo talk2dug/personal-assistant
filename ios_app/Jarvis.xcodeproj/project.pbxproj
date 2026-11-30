@@ -17,6 +17,7 @@
 		3015D2747EDF12DC6AAE3441 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F37772DC63AF50B9A8BC01B /* Navigation.swift */; };
 		3667D08D91CE0259C17A1D10 /* ScanMapsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89504C3A381AE2153D40339 /* ScanMapsView.swift */; };
 		3B74EDDA96C4B2CCCE27E7F1 /* OccupancyGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */; };
+		5146FC3E8637BB9F5AEBA41F /* StudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B386D9785AA2223BCD873CA /* StudioView.swift */; };
 		53CC517EB6684C2E8691AC55 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6576FD05129D818EE81C9231 /* API.swift */; };
 		5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65447B9E4C38A85B4132FD /* JarvisApp.swift */; };
 		5ED62223DD5E0E50DA91D775 /* RoversView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAB9618F37B9B54B20EDE29 /* RoversView.swift */; };
@@ -29,6 +30,7 @@
 		96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3C7DF95A35479AFEA667BC /* LiveLink.swift */; };
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
 		B3697B4429963BD326483EA8 /* Guidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */; };
+		B4AF9A7CF61400A50B4DF76E /* ModelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7147D0CD021033C69D94BBF6 /* ModelViewer.swift */; };
 		BD96C240F099776AA3E5CC0E /* ScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */; };
 		DA210074FD6FF26A94AEA53A /* MjpegView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */; };
 		DF6EC4DD8D8A029748F382AE /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = 8F674BA459C0283016D72F51 /* MWDATCamera */; };
@@ -49,9 +51,11 @@
 		4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MjpegView.swift; sourceTree = "<group>"; };
 		562596B08861F10BFC3C88D8 /* RoomScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomScanner.swift; sourceTree = "<group>"; };
 		6576FD05129D818EE81C9231 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		7147D0CD021033C69D94BBF6 /* ModelViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelViewer.swift; sourceTree = "<group>"; };
 		7948FBACBC861221BCB2E94D /* ScanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanStore.swift; sourceTree = "<group>"; };
 		81068AE3468C0C478822CE82 /* VoiceAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudio.swift; sourceTree = "<group>"; };
 		8A5611D71E39DDE084B947A8 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		8B386D9785AA2223BCD873CA /* StudioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioView.swift; sourceTree = "<group>"; };
 		8EEA7F251A4CFC5DFD42D8C0 /* ObjectScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectScanner.swift; sourceTree = "<group>"; };
 		949FBCF46D93A77A62D3216F /* CameraGrabber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraGrabber.swift; sourceTree = "<group>"; };
 		A4BFE880A18D8A73B61D2F2D /* Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Push.swift; sourceTree = "<group>"; };
@@ -120,6 +124,7 @@
 				FD3C7DF95A35479AFEA667BC /* LiveLink.swift */,
 				0204F7421A726FDAD3C780A7 /* MeshExport.swift */,
 				4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */,
+				7147D0CD021033C69D94BBF6 /* ModelViewer.swift */,
 				0F37772DC63AF50B9A8BC01B /* Navigation.swift */,
 				8EEA7F251A4CFC5DFD42D8C0 /* ObjectScanner.swift */,
 				2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */,
@@ -131,6 +136,7 @@
 				7948FBACBC861221BCB2E94D /* ScanStore.swift */,
 				D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */,
 				3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */,
+				8B386D9785AA2223BCD873CA /* StudioView.swift */,
 				DE8C9A007C87F3CF88454189 /* Views.swift */,
 				81068AE3468C0C478822CE82 /* VoiceAudio.swift */,
 			);
@@ -217,6 +223,7 @@
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,
 				151C79E7782E65B01FBCCA80 /* MeshExport.swift in Sources */,
 				DA210074FD6FF26A94AEA53A /* MjpegView.swift in Sources */,
+				B4AF9A7CF61400A50B4DF76E /* ModelViewer.swift in Sources */,
 				3015D2747EDF12DC6AAE3441 /* Navigation.swift in Sources */,
 				0224E009DED7FCD62956F84E /* ObjectScanner.swift in Sources */,
 				3B74EDDA96C4B2CCCE27E7F1 /* OccupancyGrid.swift in Sources */,
@@ -228,6 +235,7 @@
 				90904B1C9C62235BCF51600F /* ScanStore.swift in Sources */,
 				BD96C240F099776AA3E5CC0E /* ScanView.swift in Sources */,
 				60787312E380BFCE4C6BD41A /* Settings.swift in Sources */,
+				5146FC3E8637BB9F5AEBA41F /* StudioView.swift in Sources */,
 				82331B5C42E88CD160FEBE06 /* Views.swift in Sources */,
 				AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */,
 			);

@@ -66,3 +66,39 @@ def test_bad_names_and_strangers_are_refused(setup):
     assert client.post(f"/api/headset/scans/{scan_id}/files/model.stl", headers=auth,
                        content=b"").status_code == 400
     assert client.get("/api/headset/scans/..%2F..%2Fsecrets", headers=auth).status_code == 404
+
+
+def _stl(size_mm: float = 20.0) -> bytes:
+    """A binary STL tetrahedron."""
+    import struct
+    s = size_mm
+    v = [(0, 0, 0), (s, 0, 0), (0, s, 0), (0, 0, s)]
+    faces = [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)]
+    out = b"\0" * 80 + struct.pack("<I", len(faces))
+    for f in faces:
+        out += struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", *v[i]) for i in f) + b"\0\0"
+    return out
+
+
+def test_a_scanned_object_goes_into_the_print_queue(setup):
+    from assistant.core import print_farm
+    client, auth, tmp = setup
+    scan_id = client.post("/api/headset/scans", headers=auth,
+                          json={"kind": "object", "name": "Knob", "files": ["model.stl"]}).json()["id"]
+    assert client.post("/api/headset/print", headers=auth, json={"source": f"scan:{scan_id}"}).status_code == 404
+    client.post(f"/api/headset/scans/{scan_id}/files/model.stl", headers=auth, content=_stl())
+    glb = client.get(f"/api/headset/print/scan/{scan_id}/glb", headers=auth)
+    assert glb.status_code == 200 and glb.content[:4] == b"glTF"
+    job = client.post("/api/headset/print", headers=auth,
+                      json={"source": f"scan:{scan_id}", "material": "petg", "quality": "fine", "copies": 2}).json()
+    assert job["name"] == "Knob" and job["material"] == "petg" and job["copies"] == 2 and job["status"] == "queued"
+    assert job["source"].endswith("model.stl")
+    assert [j["id"] for j in print_farm.jobs(str(tmp / "test.db"))] == [job["id"]]
+
+
+def test_print_sources_are_checked(setup):
+    client, auth, _ = setup
+    for source, code in (("lib-999", 404), ("lib-abc", 404), ("design:nope", 404), ("design:../../x", 404),
+                         ("scan:../../etc", 404), ("C:/Windows/win.ini", 400)):
+        assert client.post("/api/headset/print", headers=auth, json={"source": source}).status_code == code, source
+    assert client.post("/api/headset/print", json={"source": "lib-1"}).status_code == 401

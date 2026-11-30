@@ -76,6 +76,7 @@ from .routes.vision import router as vision_router
 from .routes.weather import router as weather_router
 from .routes.push import router as push_router
 from .routes.scans import router as scans_router
+from .routes.print_jobs import router as print_jobs_router
 
 
 def create_app(
@@ -148,6 +149,7 @@ def create_app(
     app.include_router(rf_router)
     app.include_router(push_router)
     app.include_router(scans_router)
+    app.include_router(print_jobs_router)
 
     if static_dir and Path(static_dir).is_dir():
         app.mount("/", SPAStaticFiles(directory=static_dir, html=True), name="static")

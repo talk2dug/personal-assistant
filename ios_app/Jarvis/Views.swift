@@ -27,8 +27,8 @@ struct PairingView: View {
                     Text(why).multilineTextAlignment(.center).foregroundStyle(.orange)
                     actions
                 default:
-                    Text("Pair this iPhone with Jarvis").font(.title3.weight(.semibold))
-                    Text("Your phone needs Tailscale on.")
+                    Text("Pair this \(UIDevice.current.model) with Jarvis").font(.title3.weight(.semibold))
+                    Text("This \(UIDevice.current.model) needs Tailscale on.")
                         .font(.footnote).foregroundStyle(.secondary)
                     actions
                 }
@@ -265,7 +265,7 @@ struct SettingsView: View {
                 GlassesSettings(glasses: model.glasses, glassesMode: $model.glassesMode)
                 if Settings.token != nil {
                     Section {
-                        Button("Unpair this iPhone", role: .destructive) {
+                        Button("Unpair this \(UIDevice.current.model)", role: .destructive) {
                             model.unpair()
                             dismiss()
                         }

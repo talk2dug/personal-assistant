@@ -39,6 +39,8 @@ struct RootView: View {
                 Tab("Printers", systemImage: "printer") { PrintersView() }
                 Tab("Scan", systemImage: "camera.metering.matrix") { ScanView() }
             }
+            // A tab bar on the iPhone; on the iPad a top bar that opens into a sidebar.
+            .tabViewStyle(.sidebarAdaptable)
             .environmentObject(boardModel)
             .task {
                 // The board behind Today and Home, every minute like the glasses.

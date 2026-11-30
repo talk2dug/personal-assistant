@@ -1,4 +1,4 @@
-# Jarvis for iPhone (and, later, the Meta Ray-Ban Display glasses through it).
+# Jarvis for iPhone and iPad (and, later, the Meta Ray-Ban Display glasses through it).
 # Generate the Xcode project with:  cd ios_app && xcodegen
 name: Jarvis
 options:
@@ -36,6 +36,8 @@ targets:
         CFBundleDisplayName: Jarvis
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # iPad (Sorrento, iPad Pro 13" M4): any orientation, so it works on a stand, in a case, or split-screen.
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [audio, processing, bluetooth-central, bluetooth-peripheral, external-accessory, location]
         NSLocationWhenInUseUsageDescription: "Jarvis uses your location for turn-by-turn directions while they're running."
         # The glasses' camera over Bluetooth Classic (Meta DAT SDK's optional path), not the Wi-Fi
@@ -66,5 +68,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.talk2dug.jarvis
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"   # iPhone and iPad, one app
         ASSETCATALOG_COMPILER_APPICON_NAME: ""

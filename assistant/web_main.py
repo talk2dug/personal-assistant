@@ -105,6 +105,9 @@ def main() -> None:
     )
 
     logger.info("Jarvis web UI starting on port %d", cfg.web_port)
+    # Exits if the port dies while the process lives on (WinError 64), so the service restarts it.
+    from .core import port_watchdog
+    port_watchdog.start(cfg.web_port)
     uvicorn.run(app, host="0.0.0.0", port=cfg.web_port)
 
 

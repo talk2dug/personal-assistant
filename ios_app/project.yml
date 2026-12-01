@@ -59,6 +59,7 @@ targets:
         NSLocalNetworkUsageDescription: "Jarvis connects to your rovers and the cockpit on the local Wi-Fi for their cameras, telemetry and missions."
         NSBluetoothAlwaysUsageDescription: "Jarvis uses Bluetooth to reach your Meta glasses."
         NSMicrophoneUsageDescription: "Jarvis listens while a conversation is open, so you can talk to him."
+        NSPhotoLibraryAddUsageDescription: "Jarvis saves the photos and videos you ask him to take with your glasses."
         NSCameraUsageDescription: "Jarvis uses the camera when you ask him to look at something, and for LiDAR scans of rooms, areas and objects."
         # Scans (Documents/Scans) show up in the Files app, so an STL can go straight to the slicer.
         UIFileSharingEnabled: true

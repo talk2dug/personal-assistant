@@ -53,6 +53,7 @@ struct RootView: View {
                 Tab("Home", systemImage: "house") { HomeView() }
                 Tab("Printers", systemImage: "printer") { PrintersView() }
                 Tab("Scan", systemImage: "camera.metering.matrix") { ScanView() }
+                Tab("Present", systemImage: "text.alignleft") { TeleprompterView() }
                 if UIDevice.current.userInterfaceIdiom == .pad {
                     // The iPad does more than the phone (his call, 2026-11-29): its own screens live here.
                     TabSection("iPad") {

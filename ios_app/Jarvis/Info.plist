@@ -61,6 +61,8 @@
 	<string>Jarvis uses your location for turn-by-turn directions while they're running.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jarvis listens while a conversation is open, so you can talk to him.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Jarvis saves the photos and videos you ask him to take with your glasses.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

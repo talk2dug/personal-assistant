@@ -289,6 +289,12 @@ final class AppModel: ObservableObject {
                 navigator.takeFaster()
             } else if name == "navigate_keep" {
                 navigator.keepRoute()
+            } else if name == "photo" {
+                Task { await takePhoto() }
+            } else if name == "video_start" {
+                Task { await startVideo() }
+            } else if name == "video_stop" {
+                Task { await stopVideo() }
             }
         case "stop_audio":
             audio.stopPlayback()
@@ -354,6 +360,73 @@ final class AppModel: ObservableObject {
         guard glassesMode, glasses.connected else { return }
         let reply = jarvisTurn.flatMap { items.indices.contains($0) ? items[$0].text : nil } ?? ""
         glasses.show(state: state, heard: lastHeard, reply: reply, talking: inConversation)
+    }
+
+    // MARK: photos and video (GlassesCapture.swift)
+
+    @Published private(set) var recording = false
+    private var recorder: GlassesRecorder?
+    private var recordingLimit: Task<Void, Never>?
+
+    func takePhoto() async {
+        guard glassesMode else { note("Photos come from the glasses: turn on glasses mode."); return }
+        let jpeg = await glasses.takePhoto()
+        try? await Task.sleep(for: .milliseconds(300))
+        audio.reset()           // the camera had the glasses' Bluetooth link
+        guard let jpeg else { tell("Photo", "The glasses didn't send a photo."); return }
+        do {
+            try await PhotoLibrary.save(photo: jpeg)
+            tell("Photo", "Saved to your photos.")
+        } catch {
+            tell("Photo", error.localizedDescription)
+        }
+    }
+
+    func startVideo() async {
+        guard glassesMode else { note("Video comes from the glasses: turn on glasses mode."); return }
+        guard recorder == nil else { return }
+        let recorder = GlassesRecorder()
+        self.recorder = recorder
+        guard await recorder.start(on: glasses) else {
+            self.recorder = nil
+            tell("Video", "The glasses' camera wouldn't start.")
+            return
+        }
+        recording = true
+        glasses.onStopRecording = { [weak self] in Task { await self?.stopVideo() } }
+        glasses.show(state: "idle", heard: "● Recording", reply: "Say \"stop recording\" or swipe down to stop.", talking: false)
+        recordingLimit = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(GlassesRecorder.maxDuration))
+            guard !Task.isCancelled else { return }
+            await self?.stopVideo()
+        }
+    }
+
+    func stopVideo() async {
+        guard let recorder else { return }
+        self.recorder = nil
+        recording = false
+        recordingLimit?.cancel()
+        glasses.onStopRecording = nil
+        let seconds = Int(Date().timeIntervalSince(recorder.startedAt))
+        let file = await recorder.stop()
+        try? await Task.sleep(for: .milliseconds(300))
+        audio.reset()
+        guard let file else { tell("Video", "Nothing was recorded."); return }
+        do {
+            try await PhotoLibrary.save(video: file)
+            tell("Video", "Saved \(seconds / 60):\(String(format: "%02d", seconds % 60)) to your photos.")
+        } catch {
+            tell("Video", error.localizedDescription)
+        }
+    }
+
+    /// A result on the phone and, in glasses mode, on their display.
+    private func tell(_ title: String, _ text: String) {
+        note("\(title): \(text)")
+        if glassesMode, glasses.connected {
+            glasses.show(state: "idle", heard: title, reply: text, talking: inConversation)
+        }
     }
 
     private func note(_ text: String) {

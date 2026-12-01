@@ -410,6 +410,21 @@ PHONE_COMMANDS = [
     ("navigate_keep",
      r"(?:no )?(?:keep|stay on|stick with) (?:my|the|this) (?:current )?(?:route|way)|no thanks",
      "Staying on this route, sir."),
+    # Photos and video with the glasses' camera, saved to the phone's library (Glasses.swift). The
+    # glasses' own capture button doesn't work while Jarvis holds their session.
+    ("photo",
+     r"(?:take|snap|grab|get) (?:a |me a |another )?(?:photo|picture|pic|snapshot|shot)(?: of (?:this|that|it))?"
+     r"|photo (?:this|that)|snap (?:this|that|it)",
+     "Photo, sir."),
+    ("video_start",
+     r"(?:start |begin )?(?:recording|record|filming|film|shooting|shoot|take|capture|get) "
+     r"(?:a |me a |some )?(?:video|clip|footage)(?: of (?:this|that|it))?"
+     r"|(?:start|begin) (?:recording|filming)|(?:record|film) (?:this|that|it)",
+     "Recording, sir."),
+    ("video_stop",
+     r"(?:stop|end|finish|cut|save) (?:the )?(?:recording|video|clip|filming)|stop recording|stop filming"
+     r"|that's a wrap|cut",
+     "Saving it, sir."),
 ]
 _PHONE_RES = [(name, re.compile(rf"^(?:(?:{_CMD_FILLERS}) )*(?:{pattern})(?: (?:{_CMD_FILLERS}))*$"), reply)
               for name, pattern, reply in PHONE_COMMANDS]

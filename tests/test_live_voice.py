@@ -466,6 +466,18 @@ def test_a_look_with_no_frame_tells_the_brain_it_cant_see(monkeypatch):
     ("take it easy on the turns", None),
     ("cancel the directions", "navigate_stop"),
     ("what's the weather", None),
+    ("take a photo", "photo"),
+    ("Jarvis, take a picture of this", "photo"),
+    ("snap that", "photo"),
+    ("what's in this photo", None),
+    ("start recording", "video_start"),
+    ("record a video please", "video_start"),
+    ("take a video of this", "video_start"),
+    ("film this", "video_start"),
+    ("stop recording", "video_stop"),
+    ("stop the video", "video_stop"),
+    ("that's a wrap", "video_stop"),
+    ("stop the music", None),
 ])
 def test_phone_commands(said, command):
     got = live_voice.match_phone_command(said)

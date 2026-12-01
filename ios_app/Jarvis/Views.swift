@@ -303,6 +303,11 @@ struct GlassesSettings: View {
                 if !glasses.cameraAllowed {
                     Button("Allow the glasses' camera") { Task { await glasses.allowCamera() } }
                 }
+                if glasses.paused {
+                    Button("Bring Jarvis back to the glasses") { glasses.bringBack() }
+                } else {
+                    Button("Step aside (free the glasses' buttons)") { glasses.stepAside() }
+                }
                 Button("Disconnect", role: .destructive) { glasses.disconnect() }
             } else {
                 Button("Connect") { Task { await glasses.connect() } }

@@ -33,6 +33,8 @@ final class Glasses: ObservableObject {
     var onTalk: (() -> Void)?
     /// The display's End button while directions run.
     var onEndDirections: (() -> Void)?
+    /// Swipe down while a video records (set only while one does).
+    var onStopRecording: (() -> Void)?
     /// A faster-route offer's Take it / Keep buttons.
     var onTakeFaster: (() -> Void)?
     var onKeepRoute: (() -> Void)?
@@ -134,8 +136,15 @@ final class Glasses: ObservableObject {
             tasks.append(Task { [weak self] in
                 for await state in states {
                     guard let self else { return }
+                    let was = self.sessionState
                     self.sessionState = state
+                    print("[glasses] session \(state)")
                     if state == .stopped { self.sessionEnded() }
+                    if state == .paused {
+                        self.paused = true
+                        self.status = "Stepped aside: the glasses' own buttons are free. Tap the touchpad to bring Jarvis back."
+                    }
+                    if state == .started && was == .paused { self.resumed() }
                 }
             })
             tasks.append(Task { [weak self] in
@@ -169,6 +178,36 @@ final class Glasses: ObservableObject {
         }
     }
 
+    // MARK: stepping aside (the glasses' own capture works only while Jarvis's session is paused)
+
+    @Published private(set) var paused = false
+
+    /// Swipe down (or the phone): clear Jarvis's screen and pause the session, so the glasses'
+    /// capture button and the rest of their own features work. A touchpad tap resumes.
+    func stepAside() {
+        guard let session, sessionState == .started else { return }
+        Task {
+            if displayReady { try? await display?.clearDisplay() }
+            session.pause()
+        }
+    }
+
+    func bringBack() {
+        guard let session, sessionState == .paused else { return }
+        session.resume()
+    }
+
+    /// Inputs (beta) may not come back from a pause on their own (Meta known issue): start them again.
+    private func resumed() {
+        paused = false
+        status = hasDisplay ? "Connected" : "Connected (no display on these glasses)"
+        guard let session else { return }
+        gestureTask?.cancel()
+        try? session.removeInputs()
+        startGestures(on: session)
+        render()
+    }
+
     func disconnect() {
         display?.stop()
         session?.stop()
@@ -187,7 +226,11 @@ final class Glasses: ObservableObject {
     /// display buttons are the way in.
     private func startGestures(on session: DeviceSession) {
         do {
-            guard let inputs = try session.addInputs(configuration: InputsConfiguration(consumeBack: false)) else {
+            // Only the Neural Band. The default also claims the capture and action buttons (the
+            // glasses' own photo/video button stopped working), and the touchpad: its one-finger
+            // tap is the system's pause/resume, which then came to Jarvis as a select instead.
+            let config = InputsConfiguration(sources: [.neuralBand], consumeBack: false)
+            guard let inputs = try session.addInputs(configuration: config) else {
                 gestures = "Unavailable"
                 return
             }
@@ -202,8 +245,12 @@ final class Glasses: ObservableObject {
                 for await event in events {
                     if case .drag = event { continue }      // every twitch of the finger; too chatty to log
                     print("[glasses] input: \(event)")
-                    if case .nav(.up, let source, _) = event, source == .neuralBand || source == .captouch {
-                        self?.onTalk?()
+                    if case .nav(let direction, let source, _) = event, source == .neuralBand || source == .captouch {
+                        // Presenting: every swipe is the teleprompter's (up mustn't start Jarvis talking).
+                        if self?.prompter != nil { self?.onPrompterSwipe?(direction) }
+                        else if direction == .down, let stop = self?.onStopRecording { stop() }
+                        else if direction == .up { self?.onTalk?() }
+                        else if direction == .down { self?.stepAside() }
                     }
                 }
             }
@@ -222,6 +269,7 @@ final class Glasses: ObservableObject {
         display = nil
         displayReady = false
         session = nil
+        paused = false
         connected = false
         hasDisplay = false
         status = registered ? "Disconnected" : "Not registered"
@@ -253,6 +301,48 @@ final class Glasses: ObservableObject {
         render()
     }
 
+    // MARK: teleprompter (Teleprompter.swift)
+
+    struct PrompterCard: Equatable {
+        let title: String
+        let body: String
+        let position: String
+    }
+
+    /// Swipes while presenting (right / left / down); nothing else reaches Jarvis meanwhile.
+    var onPrompterSwipe: ((NavDirection) -> Void)?
+    private var prompter: PrompterCard?
+    private var prompterKeepAwake: Task<Void, Never>?
+    private var prompterTick = false
+
+    /// Show a page of notes (nil ends presenting). While a page is up it's sent again every 12 s:
+    /// the display dims at 20 s and sleeps at 25 s without a new screen.
+    func showPrompter(_ card: PrompterCard?) {
+        prompter = card
+        if card == nil {
+            prompterKeepAwake?.cancel()
+            prompterKeepAwake = nil
+        } else if prompterKeepAwake == nil {
+            prompterKeepAwake = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(12))
+                    guard !Task.isCancelled, let self, self.prompter != nil else { return }
+                    self.prompterTick.toggle()      // a changed screen, in case an identical one is ignored
+                    self.render()
+                }
+            }
+        }
+        render()
+    }
+
+    private func prompterCard(_ card: PrompterCard) -> FlexBox {
+        FlexBox(direction: .column, spacing: 10) {
+            Text(Self.clip(card.title, 48), style: .heading)
+            Text(card.body, style: .body)
+            Text(card.position + (prompterTick ? " " : ""), style: .meta, color: .secondary)
+        }
+    }
+
     // MARK: navigation (Navigation.swift)
 
     /// While directions run: the next turn when it's near, nothing otherwise.
@@ -279,7 +369,9 @@ final class Glasses: ObservableObject {
         sending = true
         let card = lastCard ?? (state: "idle", heard: "", reply: "", talking: false)
         let view: FlexBox?
-        if let nav = navCard {
+        if let prompter {
+            view = prompterCard(prompter)
+        } else if let nav = navCard {
             view = turnCard(nav, talking: card.talking)
         } else if navigating, let offer = offerText {
             view = offerCard(offer)
@@ -400,10 +492,13 @@ final class Glasses: ObservableObject {
     // MARK: camera
 
     /// One JPEG from the glasses' camera, or nil. Starts a stream for it and stops it after.
-    func capturePhoto() async -> Data? {
+    /// The glasses' camera for a look, a photo or a recording: connects if needed and checks the
+    /// permission. nil (with the reason in `status` or the log) when it can't be had.
+    func camera(_ config: StreamConfiguration) async -> Camera? {
         if session == nil { await connect() }        // asleep or dropped since: try once now
+        if sessionState == .paused { bringBack(); try? await Task.sleep(for: .seconds(1)) }
         guard let session, sessionState == .started else {
-            print("[glasses] look: no session (\(sessionState))")
+            print("[glasses] camera: no session (\(sessionState))")
             return nil
         }
         if !cameraAllowed {
@@ -413,16 +508,18 @@ final class Glasses: ObservableObject {
             status = "Camera not allowed. Tap Allow the glasses' camera in Settings."
             return nil
         }
-        print("[glasses] look: starting the camera")
-        let config = StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15)
-        let camera: Camera
         do {
-            guard let added = try session.addCamera(config: config) else { return nil }
-            camera = added
+            return try session.addCamera(config: config)
         } catch {
             print("[glasses] addCamera: \(error)")
             return nil
         }
+    }
+
+    func capturePhoto() async -> Data? {
+        print("[glasses] look: starting the camera")
+        guard let camera = await camera(StreamConfiguration(videoCodec: .raw, resolution: .medium, frameRate: 15))
+        else { return nil }
         let stream = camera.stream
         let tokens = ListenerTokenBag()
         let box = PhotoBox()
@@ -465,7 +562,7 @@ final class Glasses: ObservableObject {
 }
 
 @MainActor
-private final class PhotoBox {
+final class PhotoBox {
     var continuation: CheckedContinuation<Data?, Never>?
     var asked = false
     private var latest: VideoFrame?

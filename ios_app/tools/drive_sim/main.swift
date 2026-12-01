@@ -13,6 +13,11 @@ import Foundation
 import MapKit
 
 func find(_ query: String) async throws -> MKMapItem {
+    // "37.56,-77.43": straight to the coordinates (a saved place), no search.
+    let parts = query.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+    if parts.count == 2 {
+        return MKMapItem(location: CLLocation(latitude: parts[0], longitude: parts[1]), address: nil)
+    }
     let request = MKLocalSearch.Request()
     request.naturalLanguageQuery = query
     guard let item = try await MKLocalSearch(request: request).start().mapItems.first else {
@@ -88,7 +93,7 @@ while s < track.total {
         if runs == 1 { print(String(format: "t=%4ds  off the route (%@) at %.0f m", t, "\(out.state)", s)) }
         continue
     }
-    if out.nextStep != lastNext {
+    if out.nextStep != lastNext && out.state != .arrived {      // arriving is within 40 m by design
         if verbose {
             print(String(format: "t=%4ds  true %.0f m, guidance at %.0f m: next step %@", t, s, guidance.progress ?? -1,
                          out.nextStep.map(String.init) ?? "-"))

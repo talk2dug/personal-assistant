@@ -22,12 +22,15 @@
 		5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD65447B9E4C38A85B4132FD /* JarvisApp.swift */; };
 		5ED62223DD5E0E50DA91D775 /* RoversView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAB9618F37B9B54B20EDE29 /* RoversView.swift */; };
 		60787312E380BFCE4C6BD41A /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */; };
+		6677FEB1E3CFD203A99BC300 /* GlassesCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF47D0506F61D367DAD7230 /* GlassesCapture.swift */; };
 		6EE49F225416429E3A123DB3 /* Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4BFE880A18D8A73B61D2F2D /* Push.swift */; };
 		70E3761FEEF354C337FA5FDD /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A5611D71E39DDE084B947A8 /* AppModel.swift */; };
 		82331B5C42E88CD160FEBE06 /* Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE8C9A007C87F3CF88454189 /* Views.swift */; };
+		8CD5730B9CB543B3A53B3ACC /* Teleprompter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DCC16EBB07E71FA43ECD393 /* Teleprompter.swift */; };
 		90904B1C9C62235BCF51600F /* ScanStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7948FBACBC861221BCB2E94D /* ScanStore.swift */; };
 		955A903C1283D576A81DCA2C /* RoomScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 562596B08861F10BFC3C88D8 /* RoomScanner.swift */; };
 		96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD3C7DF95A35479AFEA667BC /* LiveLink.swift */; };
+		98FD9FC9F1654CDF885644A0 /* DriveLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF2627A73C43DFC588B40AC /* DriveLog.swift */; };
 		AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81068AE3468C0C478822CE82 /* VoiceAudio.swift */; };
 		B3697B4429963BD326483EA8 /* Guidance.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */; };
 		B4AF9A7CF61400A50B4DF76E /* ModelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7147D0CD021033C69D94BBF6 /* ModelViewer.swift */; };
@@ -44,6 +47,7 @@
 /* Begin PBXFileReference section */
 		0204F7421A726FDAD3C780A7 /* MeshExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshExport.swift; sourceTree = "<group>"; };
 		0AAB9618F37B9B54B20EDE29 /* RoversView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoversView.swift; sourceTree = "<group>"; };
+		0DCC16EBB07E71FA43ECD393 /* Teleprompter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Teleprompter.swift; sourceTree = "<group>"; };
 		0F37772DC63AF50B9A8BC01B /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
 		2595E72B61727042CBB0B7E2 /* OccupancyGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OccupancyGrid.swift; sourceTree = "<group>"; };
 		26E4BAE2FD33F4942792F19A /* BoardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardViews.swift; sourceTree = "<group>"; };
@@ -51,6 +55,7 @@
 		4D6BD34E9B2E51A830FF9D2D /* MjpegView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MjpegView.swift; sourceTree = "<group>"; };
 		562596B08861F10BFC3C88D8 /* RoomScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomScanner.swift; sourceTree = "<group>"; };
 		6576FD05129D818EE81C9231 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		6CF2627A73C43DFC588B40AC /* DriveLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveLog.swift; sourceTree = "<group>"; };
 		7147D0CD021033C69D94BBF6 /* ModelViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelViewer.swift; sourceTree = "<group>"; };
 		7948FBACBC861221BCB2E94D /* ScanStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanStore.swift; sourceTree = "<group>"; };
 		81068AE3468C0C478822CE82 /* VoiceAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudio.swift; sourceTree = "<group>"; };
@@ -68,6 +73,7 @@
 		CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Guidance.swift; sourceTree = "<group>"; };
 		D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanView.swift; sourceTree = "<group>"; };
 		D758DDA5F42A49B6CB275DED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		DCF47D0506F61D367DAD7230 /* GlassesCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassesCapture.swift; sourceTree = "<group>"; };
 		DE8C9A007C87F3CF88454189 /* Views.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Views.swift; sourceTree = "<group>"; };
 		E0221F05E76F3A7673FB5895 /* FleetModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetModel.swift; sourceTree = "<group>"; };
 		E89504C3A381AE2153D40339 /* ScanMapsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMapsView.swift; sourceTree = "<group>"; };
@@ -114,9 +120,11 @@
 				BB7469E043C1A2EFFAA5D0A5 /* AreaScanner.swift */,
 				26E4BAE2FD33F4942792F19A /* BoardViews.swift */,
 				949FBCF46D93A77A62D3216F /* CameraGrabber.swift */,
+				6CF2627A73C43DFC588B40AC /* DriveLog.swift */,
 				A853BFE049F9ED26231892C8 /* DriveView.swift */,
 				E0221F05E76F3A7673FB5895 /* FleetModel.swift */,
 				B842229ACC883E51D9D9BEE6 /* Glasses.swift */,
+				DCF47D0506F61D367DAD7230 /* GlassesCapture.swift */,
 				CAD1D9FA0D03A6241A94F8C0 /* Guidance.swift */,
 				D758DDA5F42A49B6CB275DED /* Info.plist */,
 				BCD242C83ADE5623EDB958B3 /* Jarvis.entitlements */,
@@ -137,6 +145,7 @@
 				D49A0FA7C84A7A84DC4ADA10 /* ScanView.swift */,
 				3B709B0AFF2E8AAF31FBEF22 /* Settings.swift */,
 				8B386D9785AA2223BCD873CA /* StudioView.swift */,
+				0DCC16EBB07E71FA43ECD393 /* Teleprompter.swift */,
 				DE8C9A007C87F3CF88454189 /* Views.swift */,
 				81068AE3468C0C478822CE82 /* VoiceAudio.swift */,
 			);
@@ -215,9 +224,11 @@
 				E71D7F5DC5DE68B7DC2D35B7 /* AreaScanner.swift in Sources */,
 				0A60A872390D63388F8B2028 /* BoardViews.swift in Sources */,
 				EF5114679AFE02D366FCD211 /* CameraGrabber.swift in Sources */,
+				98FD9FC9F1654CDF885644A0 /* DriveLog.swift in Sources */,
 				250F3CDEDAC9B3E2CD64A554 /* DriveView.swift in Sources */,
 				14C75C05A4D86C2C06741AB8 /* FleetModel.swift in Sources */,
 				241C874855B0285B19D98501 /* Glasses.swift in Sources */,
+				6677FEB1E3CFD203A99BC300 /* GlassesCapture.swift in Sources */,
 				B3697B4429963BD326483EA8 /* Guidance.swift in Sources */,
 				5E25349CC3262A18DE554A01 /* JarvisApp.swift in Sources */,
 				96032FCC7E3E53B6265A7E1C /* LiveLink.swift in Sources */,
@@ -236,6 +247,7 @@
 				BD96C240F099776AA3E5CC0E /* ScanView.swift in Sources */,
 				60787312E380BFCE4C6BD41A /* Settings.swift in Sources */,
 				5146FC3E8637BB9F5AEBA41F /* StudioView.swift in Sources */,
+				8CD5730B9CB543B3A53B3ACC /* Teleprompter.swift in Sources */,
 				82331B5C42E88CD160FEBE06 /* Views.swift in Sources */,
 				AFC10F672D9D1884369933AB /* VoiceAudio.swift in Sources */,
 			);

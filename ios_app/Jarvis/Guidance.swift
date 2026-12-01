@@ -11,6 +11,11 @@ import MapKit
 // about as close as this one, and GPS lags a second at speed) and skipped the highway exit
 // (the ramp runs right alongside the highway). Now a turn is behind him only once he's 25 m
 // along the road after it, and distances are measured along the road.
+//
+// The rest of that first drive, and two more (2026-11-30/12-01), were a different bug: MKRoute
+// step instructions describe the turn at the END of the step's road, and every maneuver was
+// placed at its start, one step early. On the highway that's miles early: "Take exit 181B"
+// came as he merged onto I-64 and the exit itself got the next step's prompt.
 
 /// The route as one line, with how far along it each maneuver comes.
 struct Track {
@@ -27,7 +32,6 @@ struct Track {
     init(steps: [(line: MKPolyline, instructions: String)]) {
         for (index, step) in steps.enumerated() {
             let pts = step.line.points()
-            if index > 0 && !step.instructions.isEmpty { maneuvers.append((index, total)) }
             for i in 0..<step.line.pointCount {
                 let p = pts[i]
                 if let last = points.last {
@@ -39,6 +43,9 @@ struct Track {
                 }
                 points.append(p)
             }
+            // A step's instruction is the maneuver at the END of its polyline: step 7 of his
+            // drive to work runs 8.8 km along I-64 and says "Take exit 181B onto Parham Rd".
+            if !step.instructions.isEmpty { maneuvers.append((index, total)) }
         }
     }
 
@@ -102,11 +109,14 @@ struct Guidance {
     init(track: Track, instructions: [String]) {
         self.track = track
         self.instructions = instructions
-        // Turns right at the start are said in "Starting directions to..." (firstInstruction);
-        // don't say them again once he's already making them.
-        if let first = track.maneuvers.first, first.at < 50 {
+        // The first turn is said in "Starting directions to..." (firstInstruction): with its
+        // distance when it's a way off, leaving only the prompt at the turn; once and for all
+        // when it's right there.
+        if let first = track.maneuvers.first {
             spokenEarly.insert(first.step)
             spokenFar.insert(first.step)
+        }
+        if let first = track.maneuvers.first, first.at < 50 {
             spokenNear.insert(first.step)
             if track.maneuvers.count > 1, track.maneuvers[1].at - first.at < 60 {
                 spokenEarly.insert(track.maneuvers[1].step)     // said with it, as "..., then ..."
@@ -137,7 +147,9 @@ struct Guidance {
     }
 
     var firstInstruction: String {
-        track.maneuvers.first.map { withThen(instructions[$0.step], after: $0.step) } ?? ""
+        guard let first = track.maneuvers.first else { return "" }
+        let text = withThen(instructions[first.step], after: first.step)
+        return first.at < 50 ? text : "In \(Self.spoken(first.at)), \(text.prefix(1).lowercased())\(text.dropFirst())"
     }
 
     /// The next maneuver ahead of `driven`: a turn counts as behind him only once he's 25 m
@@ -176,15 +188,16 @@ struct Guidance {
         let ahead = driven + speed * 1.5
         out.remaining = max(track.total - driven, 0)
 
+        if out.remaining < 40 {
+            arrived = true
+            out.state = .arrived
+            out.showCard = true
+            return out
+        }
+        // The last maneuver is Apple's "The destination is on your left", at the very end.
         guard let next = nextManeuver(after: driven) else {
             out.toTurn = out.remaining
-            if out.remaining < 40 {
-                arrived = true
-                out.state = .arrived
-                out.showCard = true
-            } else {
-                out.showCard = out.remaining < 400
-            }
+            out.showCard = out.remaining < 400
             return out
         }
 

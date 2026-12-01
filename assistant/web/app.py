@@ -78,6 +78,8 @@ from .routes.push import router as push_router
 from .routes.scans import router as scans_router
 from .routes.print_jobs import router as print_jobs_router
 from .routes.vault_notes import router as vault_notes_router
+from .routes.drive_logs import router as drive_logs_router
+from .routes.vault_notes import router as vault_notes_router
 
 
 def create_app(
@@ -151,6 +153,8 @@ def create_app(
     app.include_router(push_router)
     app.include_router(scans_router)
     app.include_router(print_jobs_router)
+    app.include_router(vault_notes_router)
+    app.include_router(drive_logs_router)
     app.include_router(vault_notes_router)
 
     if static_dir and Path(static_dir).is_dir():

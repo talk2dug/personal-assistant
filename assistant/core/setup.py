@@ -349,7 +349,13 @@ def build_era_context(cfg) -> EraContext | None:
     if not cfg.era_api_key:
         return None
     mcp_client = MCPClient(cfg.era_mcp_url, cfg.era_api_key)
-    discovered = mcp_client.list_tools()
+    try:
+        discovered = mcp_client.list_tools()
+    except Exception as e:
+        # A refused key (2026-12-01: 401 from context.era.app) crash-looped JarvisWeb at startup,
+        # so the phones, iPad and web board all lost Jarvis over the finance connector alone.
+        logger.warning("Era: unavailable, starting without it (%s: %s)", type(e).__name__, e)
+        return None
     era_tools = [
         {
             "type": "function",

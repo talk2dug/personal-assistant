@@ -68,6 +68,8 @@ final class Navigator: NSObject, ObservableObject {
     /// After "Keep": stay quiet unless something saves this much more than what he turned down.
     private var declinedSaving: TimeInterval?
     private var declinedAt = Date.distantPast
+    /// This drive's record (DriveLog.swift).
+    private var log: DriveLog?
 
     override init() {
         super.init()
@@ -114,7 +116,12 @@ final class Navigator: NSObject, ObservableObject {
             destination = item
             destinationName = item.name ?? query
         }
-        guard await calculate(from: here) else { return }
+        log = DriveLog(destination: destinationName, from: here)
+        guard await calculate(from: here) else {
+            log?.finish()
+            log = nil
+            return
+        }
         active = true
         status = ""
         startTrafficChecks()
@@ -179,6 +186,8 @@ final class Navigator: NSObject, ObservableObject {
         status = ""
         onCard?(false, nil, "")
         if wasActive && !quietly { say("Directions off.") }
+        log?.finish()
+        log = nil
     }
 
     private func fail(_ message: String) {
@@ -201,6 +210,7 @@ final class Navigator: NSObject, ObservableObject {
             }
             self.route = route
             guidance = Guidance(route)
+            log?.route(route, why: active ? "reroute" : "start")
             arrived = false
             return true
         } catch {
@@ -216,6 +226,7 @@ final class Navigator: NSObject, ObservableObject {
         guard active, var guidance, !arrived else { return }
         let result = guidance.update(MKMapPoint(location.coordinate), speed: location.speed)
         self.guidance = guidance
+        log?.fix(location, result, progress: guidance.progress)
         switch result.state {
         case .offRoute:
             return
@@ -335,6 +346,7 @@ final class Navigator: NSObject, ObservableObject {
         clearOffer()
         route = found.route
         guidance = Guidance(found.route)
+        log?.route(found.route, why: "faster")
         say("Switched. That saves about \(found.minutes) minutes.")
         if let here = lastLocation { update(here) }
     }
@@ -376,6 +388,7 @@ final class Navigator: NSObject, ObservableObject {
         let text = text.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         print("[nav] \(text)")
+        log?.say(text)
         if !audioBusy() {
             // Outside a conversation: a playback session of our own that ducks his music.
             let session = AVAudioSession.sharedInstance()

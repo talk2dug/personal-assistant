@@ -16,6 +16,8 @@ struct SavedPlace: Decodable, Identifiable, Hashable {
 /// What the glasses show as a turn comes up (Glasses.turnCard).
 struct NavCard {
     let arrow: UIImage?
+    /// The whole card drawn as a picture: exit sign, shields, arrow, countdown (NavGraphics.swift).
+    var graphic: UIImage? = nil
     let distance: String
     let instruction: String
     let eta: String
@@ -42,6 +44,8 @@ final class Navigator: NSObject, ObservableObject {
     @Published private(set) var distanceText = ""
     @Published private(set) var etaText = ""
     @Published private(set) var arrowSymbol = "arrow.up"
+    /// The turn card as drawn for the glasses, shown on the Drive tab too.
+    @Published private(set) var cardImage: UIImage?
     @Published private(set) var status = ""
     @Published private(set) var places: [SavedPlace] = []
     /// A faster route Apple Maps found in traffic, waiting for his yes ("Take it").
@@ -68,6 +72,12 @@ final class Navigator: NSObject, ObservableObject {
     /// After "Keep": stay quiet unless something saves this much more than what he turned down.
     private var declinedSaving: TimeInterval?
     private var declinedAt = Date.distantPast
+    // The countdown bar: how far off the turn was when its card first showed.
+    private var cardStep: Int?
+    private var cardFrom: Double = 0
+    private var lastScene: NavScene?
+    private var lastSentCard = false
+    private var lastSummary = ""
     /// This drive's record (DriveLog.swift).
     private var log: DriveLog?
 
@@ -184,6 +194,11 @@ final class Navigator: NSObject, ObservableObject {
         distanceText = ""
         etaText = ""
         status = ""
+        cardImage = nil
+        cardStep = nil
+        lastScene = nil
+        lastSentCard = false
+        lastSummary = ""
         onCard?(false, nil, "")
         if wasActive && !quietly { say("Directions off.") }
         log?.finish()
@@ -242,6 +257,10 @@ final class Navigator: NSObject, ObservableObject {
             arrowSymbol = "mappin.circle"
             distanceText = Guidance.short(0)
             say("You've arrived at \(destinationName).")
+            var scene = NavScene.parse("Arrive at the destination")
+            scene.progress = 1
+            scene.road = destinationName
+            cardImage = Self.draw(scene)
             onCard?(true, card(), summary)
             Task {
                 try? await Task.sleep(for: .seconds(8))
@@ -265,7 +284,24 @@ final class Navigator: NSObject, ObservableObject {
         distanceText = Guidance.short(result.toTurn)
         if let line = result.say { say(line) }
         nearTurn = result.showCard
-        onCard?(true, result.showCard ? card() : nil, summary)
+        guard result.showCard else {
+            cardImage = nil
+            cardStep = nil
+            lastScene = nil
+            if lastSentCard || summary != lastSummary { onCard?(true, nil, summary) }
+            lastSentCard = false
+            lastSummary = summary
+            return
+        }
+        // Redraw only when what's on it changes: the distance steps every 50-500 ft, the bar in 5% steps.
+        let scene = self.scene(for: result, guidance: guidance)
+        if scene != lastScene || !lastSentCard {
+            lastScene = scene
+            cardImage = Self.draw(scene)
+            onCard?(true, card(), summary)
+            lastSentCard = true
+            lastSummary = summary
+        }
     }
 
     // MARK: faster routes in traffic
@@ -378,8 +414,29 @@ final class Navigator: NSObject, ObservableObject {
     }
 
     private func card() -> NavCard {
-        NavCard(arrow: Self.arrowImage(arrowSymbol), distance: distanceText, instruction: instruction,
+        NavCard(arrow: Self.arrowImage(arrowSymbol), graphic: cardImage, distance: distanceText, instruction: instruction,
                 eta: etaText.isEmpty ? "" : "Arrive \(etaText)")
+    }
+
+    /// What the card shows for this fix.
+    private func scene(for result: GuidanceUpdate, guidance: Guidance) -> NavScene {
+        var scene = NavScene.parse(result.nextStep.map { guidance.instructions[$0] } ?? "Arrive at the destination")
+        if result.nextStep == nil { scene.road = destinationName }
+        scene.distance = distanceText
+        if cardStep != result.nextStep || cardStep == nil {
+            cardStep = result.nextStep
+            cardFrom = max(result.toTurn, 1)
+        }
+        scene.progress = (max(0, min(1, 1 - result.toTurn / cardFrom)) * 20).rounded() / 20
+        if let step = result.nextStep, let then = guidance.followedClosely(step) {
+            scene.then = NavScene.parse(guidance.instructions[then.step]).maneuver
+        }
+        scene.eta = etaText.isEmpty ? "" : "Arrive \(etaText)"
+        return scene
+    }
+
+    static func draw(_ scene: NavScene) -> UIImage? {
+        NavGraphics.render(scene).map { UIImage(cgImage: $0) }
     }
 
     // MARK: speech

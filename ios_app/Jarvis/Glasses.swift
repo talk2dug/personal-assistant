@@ -430,7 +430,15 @@ final class Glasses: ObservableObject {
 
     /// Glanceable: the arrow, how far, onto what. Nothing to read twice.
     private func turnCard(_ nav: NavCard, talking: Bool) -> FlexBox {
-        FlexBox(direction: .column, spacing: 10) {
+        if let graphic = nav.graphic {
+            // The drawn card (NavGraphics.swift): exit sign, shields, arrow, countdown.
+            return FlexBox(direction: .column, spacing: 8) {
+                Image(image: graphic, sizePreset: .fill)
+                navButtons(talking: talking)
+            }
+            .padding(8)
+        }
+        return FlexBox(direction: .column, spacing: 10) {
             FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
                 if let arrow = nav.arrow {
                     Image(image: arrow, sizePreset: .icon)

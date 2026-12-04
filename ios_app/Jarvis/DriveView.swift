@@ -58,6 +58,13 @@ struct DriveView: View {
                 .padding(10)
                 .background(Color.green.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
             }
+            if let image = navigator.cardImage {
+                // The same picture the glasses show.
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
             HStack(spacing: 16) {
                 Image(systemName: navigator.arrowSymbol)
                     .font(.system(size: 44, weight: .bold))
@@ -67,6 +74,7 @@ struct DriveView: View {
                     Text(navigator.instruction).font(.body).lineLimit(2)
                 }
                 Spacer()
+            }
             }
             HStack {
                 if !navigator.etaText.isEmpty {

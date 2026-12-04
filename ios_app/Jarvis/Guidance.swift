@@ -136,7 +136,7 @@ struct Guidance {
     static let thenGap = 150.0
 
     /// The maneuver right after `step`, if it comes within thenGap of it.
-    private func followedClosely(_ step: Int) -> (step: Int, at: Double)? {
+    func followedClosely(_ step: Int) -> (step: Int, at: Double)? {
         guard let i = track.maneuvers.firstIndex(where: { $0.step == step }), i + 1 < track.maneuvers.count else { return nil }
         let (this, next) = (track.maneuvers[i], track.maneuvers[i + 1])
         return next.at - this.at < Self.thenGap ? next : nil

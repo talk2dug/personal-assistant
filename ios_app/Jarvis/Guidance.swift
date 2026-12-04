@@ -103,6 +103,9 @@ struct Guidance {
     private var spokenEarly: Set<Int> = []
     private var spokenFar: Set<Int> = []
     private var spokenNear: Set<Int> = []
+    private var spokenNow: Set<Int> = []
+    /// Maneuvers that got any spoken warning ahead of the turn (not just marked done).
+    private var warned: Set<Int> = []
     private var offRoute = 0
     private var arrived = false
 
@@ -115,9 +118,12 @@ struct Guidance {
         if let first = track.maneuvers.first {
             spokenEarly.insert(first.step)
             spokenFar.insert(first.step)
+            warned.insert(first.step)
+            if let then = followedClosely(first.step) { warned.insert(then.step) }
         }
         if let first = track.maneuvers.first, first.at < 50 {
             spokenNear.insert(first.step)
+            spokenNow.insert(first.step)
             if track.maneuvers.count > 1, track.maneuvers[1].at - first.at < 60 {
                 spokenEarly.insert(track.maneuvers[1].step)     // said with it, as "..., then ..."
                 spokenFar.insert(track.maneuvers[1].step)
@@ -155,7 +161,27 @@ struct Guidance {
     /// The next maneuver ahead of `driven`: a turn counts as behind him only once he's 25 m
     /// along the road after it (GPS wobble nudges the measured position a few metres ahead).
     func nextManeuver(after driven: Double) -> (step: Int, at: Double)? {
-        track.maneuvers.first { $0.at + 25 > driven }
+        let m = track.maneuvers
+        for (i, this) in m.enumerated() {
+            // Two turns 24 m apart: the first is behind him halfway to the second.
+            let gap = i + 1 < m.count ? m[i + 1].at - this.at : .infinity
+            if this.at + min(25, gap / 2) > driven { return this }
+        }
+        return nil
+    }
+
+    private func spokenNearBefore(_ step: Int) -> Bool { warned.contains(step) }
+
+    private func lowerFirst(_ text: String) -> String { text.prefix(1).lowercased() + text.dropFirst() }
+
+    /// The short form said at the turn itself: "Turn right onto Broad St" → "Turn right now",
+    /// "Take exit 181B onto Parham Rd North" → "Take exit 181B now".
+    static func atTurn(_ instruction: String) -> String {
+        var short = instruction
+        for cut in [" onto ", " to ", " toward ", " towards ", " on "] {
+            if let r = short.range(of: cut) { short = String(short[..<r.lowerBound]) }
+        }
+        return short + " now"
     }
 
     mutating func update(_ here: MKMapPoint, speed rawSpeed: Double) -> GuidanceUpdate {
@@ -206,11 +232,14 @@ struct Guidance {
         out.nextStep = next.step
         out.toTurn = max(next.at - driven, 0)
 
-        // Up to three prompts: an early one at highway speed (an exit needs the lane change),
-        // one well ahead, and one at the turn. Each scales with speed.
+        // Like Apple Maps (his ask, 2026-12-04): an early prompt at highway speed (an exit needs
+        // the lane change), one well ahead, "In 300 feet, ..." as it comes up, and a short one
+        // right at the turn ("Turn right now", "Take exit 181B now"). Each scales with speed.
         let early = 2_000.0
         let far = max(400, speed * 35)
-        let near = max(70, speed * 8)
+        let near = max(120, speed * 10)
+        let now = max(25, speed * 2)
+        let isArrival = next.at >= track.total - 1
         if speed > 20 && distance < early && distance > far + 400 && !spokenEarly.contains(next.step) {
             spokenEarly.insert(next.step)
             out.say = "In \(Self.spoken(distance)), \(text)"
@@ -218,17 +247,41 @@ struct Guidance {
             spokenFar.insert(next.step)
             spokenEarly.insert(next.step)
             out.say = "In \(Self.spoken(distance)), \(text)"
-        } else if distance <= near && !spokenNear.contains(next.step) {
+        } else if distance <= near && distance > now + 40 && !spokenNear.contains(next.step) {
             spokenNear.insert(next.step)
             spokenFar.insert(next.step)
             spokenEarly.insert(next.step)
-            out.say = withThen(text, after: next.step)
+            out.say = "In \(Self.spoken(distance)), \(lowerFirst(withThen(text, after: next.step)))"
             if let then = followedClosely(next.step), then.at - next.at < near {
-                // Too close for a prompt of its own: the "then" was it.
+                // Too close for prompts of its own ahead of time: the "then" was them.
                 spokenEarly.insert(then.step)
                 spokenFar.insert(then.step)
                 spokenNear.insert(then.step)
             }
+        } else if distance <= now && !spokenNow.contains(next.step) {
+            spokenNow.insert(next.step)
+            spokenNear.insert(next.step)
+            spokenFar.insert(next.step)
+            spokenEarly.insert(next.step)
+            if isArrival {
+                out.say = text                                  // "The destination is on your left"
+            } else if !spokenNearBefore(next.step) {
+                out.say = withThen(text, after: next.step)      // no warning got in: say it all now
+            } else {
+                out.say = Self.atTurn(text)
+            }
+            if !isArrival, let then = followedClosely(next.step), then.at - next.at < 80 {
+                // The next turn comes straight after: it can't get a "now" of its own in time.
+                let more = instructions[then.step]
+                if !(out.say ?? "").contains(", then ") { out.say! += ", then \(lowerFirst(more))" }
+                spokenEarly.insert(then.step); spokenFar.insert(then.step)
+                spokenNear.insert(then.step); spokenNow.insert(then.step)
+            }
+        }
+        if out.say != nil {
+            warned.insert(next.step)
+            // A "then" in a warning covers the next turn's warning too.
+            if out.say!.contains(", then "), let then = followedClosely(next.step) { warned.insert(then.step) }
         }
         // The card shows from a little before the first prompt until the turn is behind him.
         out.showCard = distance < max(600, speed * 45)
@@ -250,6 +303,33 @@ struct Guidance {
         f.units = .imperial
         return f
     }()
+
+    /// Apple's instruction text as Apple Maps says it aloud: "Take exit 181B onto N Parham Rd"
+    /// → "Take exit 181B onto North Parham Road", "I-64 W" → "I 64 West", "SR-161" → "State Route 161".
+    /// The glasses' card keeps the short form.
+    static func speakable(_ text: String) -> String {
+        var s = text
+        let rules: [(String, String)] = [
+            (#"\bI-(\d+)"#, "I $1"),
+            (#"\b(\d+)(?: [A-Z] -)+ [A-Z]\b"#, "$1"),          // "exit 43 D - C - B - A" → "exit 43"
+            (#"\bSR-(\d+)"#, "State Route $1"),
+            (#"\b(?:VA|Va)-(\d+)"#, "Virginia $1"),
+            (#"\bNE\b"#, "Northeast"), (#"\bNW\b"#, "Northwest"),
+            (#"\bSE\b"#, "Southeast"), (#"\bSW\b"#, "Southwest"),
+            (#"\bN\b"#, "North"), (#"\bS\b"#, "South"), (#"\bE\b"#, "East"), (#"\bW\b"#, "West"),
+            (#"\bRd\b"#, "Road"), (#"\bSt\b"#, "Street"), (#"\bAve\b"#, "Avenue"),
+            (#"\bBlvd\b"#, "Boulevard"), (#"\bDr\b"#, "Drive"), (#"\bPkwy\b"#, "Parkway"),
+            (#"\bHwy\b"#, "Highway"), (#"\bTpke\b"#, "Turnpike"), (#"\bLn\b"#, "Lane"),
+            (#"\bCt\b"#, "Court"), (#"\bPl\b"#, "Place"), (#"\bCir\b"#, "Circle"),
+            (#"\bExpy\b"#, "Expressway"), (#"\bFwy\b"#, "Freeway"), (#"\bTer\b"#, "Terrace"),
+            (#"\bMt\b"#, "Mount"), (#"\bFt\b"#, "Fort"),
+            (#"\bUS-(\d+)"#, "U.S. $1"),                  // after the compass letters, or "U.S." gets "South"
+        ]
+        for (pattern, replacement) in rules {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        return s
+    }
 
     static func short(_ metres: Double) -> String { shortFormatter.string(fromDistance: metres) }
 

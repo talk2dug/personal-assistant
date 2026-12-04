@@ -396,7 +396,7 @@ final class Navigator: NSObject, ObservableObject {
             try? session.setActive(true)
             sessionMine = true
         }
-        speech.speak(AVSpeechUtterance(string: text))
+        speech.speak(AVSpeechUtterance(string: Guidance.speakable(text)))
     }
 
     // MARK: the glasses' arrow

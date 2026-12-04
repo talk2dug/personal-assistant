@@ -67,7 +67,7 @@ guidance = template
 var s = 0.0
 var t = 0
 var history: [Double] = [0]
-if runs == 1 { print("start: Starting directions. \(guidance.firstInstruction)") }
+if runs == 1 { print("start: Starting directions. \(Guidance.speakable(guidance.firstInstruction))") }
 var prompts: [Int: [(Double, String)]] = [:]      // step -> (true metres before it, text)
 var problems: [String] = []
 var lastNext: Int? = nil
@@ -122,12 +122,25 @@ while s < track.total {
 
 // Maneuvers at the start are spoken with "Starting directions to..." instead.
 let startChain = guidance.firstInstruction.contains(", then ") ? 110.0 : 50.0
-let announced = track.maneuvers.filter { $0.at > startChain }
+let announced = track.maneuvers.filter { $0.at > startChain }.map { (step: $0.step, at: $0.at, text: guidance.instructions[$0.step]) }
 for m in announced where prompts[m.step] == nil {
     problems.append("step \(m.step) never announced: \(guidance.instructions[m.step])")
 }
 for m in announced where !(prompts[m.step] ?? []).contains(where: { $0.0 > 0 && $0.0 < 400 }) {
     problems.append("step \(m.step) had no prompt in the last 400 m before it: \(guidance.instructions[m.step])")
+}
+// The prompt at the turn itself (his ask, 2026-12-04): the last one before each turn comes
+// within ~100 m of it (speed-scaled, so more on a highway exit), and never after.
+for m in announced where !m.text.isEmpty {
+    let closest = (prompts[m.step] ?? []).map(\.0).filter { $0 > -5 }.min() ?? .infinity
+    let limit = 60.0 + 35.0 * 2.5          // the lead at highway speed
+    if closest > limit { problems.append(String(format: "step %d: nothing said at the turn (last prompt %.0f m before)", m.step, closest)) }
+}
+if runs == 1 {
+    for m in announced {
+        let said = (prompts[m.step] ?? []).sorted { $0.0 > $1.0 }.map { String(format: "%.0f m: %@", $0.0, $0.1) }
+        print("step \(m.step): " + said.joined(separator: " | "))
+    }
 }
 if !problems.isEmpty {
     failures += 1

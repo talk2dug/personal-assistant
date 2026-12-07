@@ -63,6 +63,10 @@ final class Glasses: ObservableObject {
                 guard let self else { return }
                 self.registered = state == .registered
                 if !self.registered && self.session != nil { self.disconnect() }
+                // At launch the keeper's first try comes before Meta reports the registration, and
+                // its next was 20 s away: the glasses kept showing last time's card, whose Talk
+                // button no longer reached anything (2026-12-07). Connect as soon as it's known.
+                if self.registered, self.keeper != nil, self.session == nil { Task { await self.connect() } }
                 if !self.connected { self.status = self.registered ? "Registered. Tap Connect." : "Not registered" }
             }
         })
@@ -75,9 +79,13 @@ final class Glasses: ObservableObject {
         keeper = nil
         guard on else { disconnect(); return }
         keeper = Task { [weak self] in
+            var tries = 0
             while !Task.isCancelled {
                 if let self, self.registered, self.session == nil { await self.connect() }
-                try? await Task.sleep(for: .seconds(20))
+                tries += 1
+                // Quickly at first (just launched, glasses just unfolded), then every 20 s.
+                try? await Task.sleep(for: .seconds(tries < 10 ? 3 : 20))
+                if let self, self.session != nil { tries = 0 }
             }
         }
     }

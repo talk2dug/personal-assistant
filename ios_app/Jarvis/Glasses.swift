@@ -257,8 +257,16 @@ final class Glasses: ObservableObject {
                         // Presenting: every swipe is the teleprompter's (up mustn't start Jarvis talking).
                         if self?.prompter != nil { self?.onPrompterSwipe?(direction) }
                         else if direction == .down, let stop = self?.onStopRecording { stop() }
-                        else if direction == .up { self?.onTalk?() }
-                        else if direction == .down { self?.stepAside() }
+                        else if direction == .up { self?.talkPressed() }
+                        // Swipe down used to step Jarvis aside (pause the session). It never freed
+                        // the glasses' capture button, and an accidental one left Jarvis paused.
+                    }
+                    // A pinch. With the Neural Band claimed, the display's buttons never get it
+                    // (2026-12-07 log: eight pinches on Talk, no click), so it's Talk / Done here.
+                    if case .select(let source, _) = event, source == .neuralBand, let self, self.prompter == nil {
+                        // The faster-route card's highlighted button is "Take it".
+                        if self.navigating, self.navCard == nil, self.offerText != nil { self.onTakeFaster?() }
+                        else { self.talkPressed() }
                     }
                 }
             }
@@ -266,6 +274,15 @@ final class Glasses: ObservableObject {
             gestures = "Not allowed (\(error.localizedDescription))"
             print("[glasses] gestures: \(error)")
         }
+    }
+
+    private var lastTalk = Date.distantPast
+
+    /// Talk / Done from a pinch, a swipe up or the display's button: whichever comes first, once.
+    func talkPressed() {
+        guard Date().timeIntervalSince(lastTalk) > 0.8 else { return }
+        lastTalk = Date()
+        onTalk?()
     }
 
     private func sessionEnded() {
@@ -402,7 +419,7 @@ final class Glasses: ObservableObject {
     }
 
     private func conversationCard(_ card: (state: String, heard: String, reply: String, talking: Bool)) -> FlexBox {
-        let onTalk = self.onTalk
+        let talk = { [weak self] in self?.talkPressed() }
         return FlexBox(direction: .column, spacing: 8) {
             Text("Jarvis · \(Self.label(card.state))", style: .heading)
             if !card.heard.isEmpty {
@@ -414,7 +431,7 @@ final class Glasses: ObservableObject {
             ButtonGroup {
                 Button(label: card.talking ? "Done" : "Talk", style: .primary,
                        iconName: card.talking ? .checkmark : nil,
-                       onClick: { Task { @MainActor in onTalk?() } })
+                       onClick: { Task { @MainActor in talk() } })
                     .actionRole(.primary)
             }
         }
@@ -425,11 +442,11 @@ final class Glasses: ObservableObject {
     /// Talk (or Done while talking) and End: on every directions view, so he can always reach
     /// Jarvis or stop the route from the Neural Band.
     private func navButtons(talking: Bool) -> ButtonGroup {
-        let onTalk = self.onTalk, onEnd = self.onEndDirections
+        let talk = { [weak self] in self?.talkPressed() }, onEnd = self.onEndDirections
         return ButtonGroup {
             Button(label: talking ? "Done" : "Talk", style: .primary,
                    iconName: talking ? .checkmark : nil,
-                   onClick: { Task { @MainActor in onTalk?() } })
+                   onClick: { Task { @MainActor in talk() } })
                 .actionRole(.primary)
             Button(label: "End", style: .secondary, iconName: nil,
                    onClick: { Task { @MainActor in onEnd?() } })

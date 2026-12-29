@@ -240,6 +240,13 @@ def trim_for_sms(text: str) -> str:
 # briefing, or a genuinely recurring alert the next morning, still gets through.
 REPEAT_WINDOW_HOURS = 6
 
+# The off switch for every text Jarvis sends (config sms_outbound_enabled, set at startup by
+# setup.build_cellular_context). Off unless switched on: on 2026-12-29 Jack found his phone
+# bill charging per message, after 3,346 texts since September (mostly routine nudges).
+# Everything that sends goes through queue_outbound and the Pi only sends what
+# pending_outbound hands it, so this one flag stops them all.
+OUTBOUND_ENABLED = False
+
 
 def queue_outbound(db_path: str, number: str, text: str,
                    reply_to_id: int | None = None, allow_repeat: bool = False) -> int:
@@ -260,6 +267,17 @@ def queue_outbound(db_path: str, number: str, text: str,
     body = trim_for_sms(text)
     if not body:
         raise ValueError("refusing to queue an empty SMS")
+    if not OUTBOUND_ENABLED:
+        # Kept as a record of what would have gone, never handed to the Pi.
+        with closing(_connect(db_path)) as conn:
+            cur = conn.execute(
+                """INSERT INTO sms_messages (direction, number, text, status, reply_to_id,
+                                             created_at, detail)
+                   VALUES ('outbound', ?, ?, 'blocked', ?, ?, 'SMS sending is switched off')""",
+                (number, body, reply_to_id, _now()))
+            conn.commit()
+            logger.info("SMS off: blocked a text to %s: %s", number, body[:60])
+            return cur.lastrowid
     with closing(_connect(db_path)) as conn:
         if not allow_repeat:
             since = (datetime.now(timezone.utc)
@@ -284,6 +302,13 @@ def queue_outbound(db_path: str, number: str, text: str,
 
 def pending_outbound(db_path: str, limit: int = 10) -> list[dict]:
     with closing(_connect(db_path)) as conn:
+        if not OUTBOUND_ENABLED:
+            # Anything queued before the switch went off stays unsent.
+            conn.execute("""UPDATE sms_messages SET status = 'blocked',
+                                   detail = 'SMS sending is switched off'
+                             WHERE direction = 'outbound' AND status = 'queued'""")
+            conn.commit()
+            return []
         return [dict(r) for r in conn.execute(
             """SELECT id, number, text FROM sms_messages
                 WHERE direction = 'outbound' AND status = 'queued'

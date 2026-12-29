@@ -378,6 +378,11 @@ def build_cellular_context(cfg):
     """
     from .engine import CellularContext, _SmsClient
     from .sms_tools import SMS_SENSITIVE_TOOLS
+    from . import cellular
+    # The master off switch for every outgoing text (cellular.OUTBOUND_ENABLED), before
+    # anything else: routine nudges and replies send without this context.
+    cellular.OUTBOUND_ENABLED = bool(getattr(cfg, "sms_outbound_enabled", False))
+    logger.info("SMS sending is %s", "ON" if cellular.OUTBOUND_ENABLED else "OFF (sms_outbound_enabled)")
     if not getattr(cfg, "sms_sending_enabled", False):
         return None
     logger.info("Cellular SMS sending: enabled (send_text requires confirmation)")

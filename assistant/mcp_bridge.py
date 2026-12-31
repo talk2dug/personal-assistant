@@ -65,12 +65,12 @@ def _load_tools() -> list[dict]:
     return tools
 
 
-def _call_tool(name: str, arguments: dict) -> str:
+def _call_tool(name: str, arguments: dict) -> list:
     url = os.environ.get("JARVIS_TOOLS_URL")
     token = os.environ.get("JARVIS_TOOLS_TOKEN")
     user_id = os.environ.get("JARVIS_USER_ID")
     if not url or not token or user_id is None:
-        return json.dumps({"error": "tool bridge is not configured"})
+        return _text(json.dumps({"error": "tool bridge is not configured"}))
     payload = {"name": name, "arguments": arguments, "user_id": int(user_id)}
     employee_key = os.environ.get("JARVIS_EMPLOYEE_KEY")
     if employee_key:
@@ -86,11 +86,22 @@ def _call_tool(name: str, arguments: dict) -> str:
             timeout=300.0 if name == "studio_review" else 120.0,
         )
         resp.raise_for_status()
-        return resp.json().get("result", "")
+        body = resp.json()
+        content = _text(body.get("result", ""))
+        # A camera frame (fleet_look) comes back beside the text so the model can see it.
+        image = body.get("image")
+        if isinstance(image, dict) and image.get("data"):
+            content.append({"type": "image", "data": image["data"],
+                            "mimeType": image.get("mimeType") or "image/jpeg"})
+        return content
     except Exception as e:
         # Returned as a tool result rather than raised: the model should see the failure
         # and say so honestly, which is far better than the bridge dying mid-turn.
-        return json.dumps({"error": f"tool call failed: {e}"})
+        return _text(json.dumps({"error": f"tool call failed: {e}"}))
+
+
+def _text(text) -> list:
+    return [{"type": "text", "text": text if isinstance(text, str) else json.dumps(text)}]
 
 
 def _send(message: dict) -> None:
@@ -122,9 +133,9 @@ def main() -> None:
             _send({"jsonrpc": "2.0", "id": request_id, "result": {"tools": tools}})
         elif method == "tools/call":
             params = request.get("params") or {}
-            result = _call_tool(params.get("name"), params.get("arguments") or {})
+            content = _call_tool(params.get("name"), params.get("arguments") or {})
             _send({"jsonrpc": "2.0", "id": request_id, "result": {
-                "content": [{"type": "text", "text": result}],
+                "content": content,
             }})
         elif request_id is not None:
             # Notifications (no id) need no reply; anything else unrecognised gets an

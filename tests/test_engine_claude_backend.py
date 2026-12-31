@@ -77,9 +77,10 @@ def test_agentic_backend_receives_history_and_the_tool_catalog(db_path, user_id)
     contents = [m["content"] for m in call["history"]]
     assert "remind me to call mum" in contents
     assert call["history"][-1]["content"] == "and what did I just ask?"
-    # The same catalog the Ollama path would get, so the backends can't disagree.
+    # The same select_tools catalog, unrouted (route=False is what an agentic backend gets:
+    # the full stable list, not the keyword-filtered one small local models need).
     assert [t["function"]["name"] for t in call["tools"]] == \
-        [t["function"]["name"] for t in select_tools("and what did I just ask?")]
+        [t["function"]["name"] for t in select_tools("and what did I just ask?", route=False)]
 
 
 def test_system_prompt_sent_to_claude_carries_no_timestamp(db_path, user_id):

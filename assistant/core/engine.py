@@ -23,6 +23,8 @@ from .business_tools import (
 from .personal_tools import PERSONAL_SYSTEM_NOTE, PERSONAL_TOOLS
 from .sms_tools import SMS_SYSTEM_NOTE, SMS_TOOLS
 from .radio_tools import RADIO_SYSTEM_NOTE, RADIO_TOOL_NAMES, RADIO_TOOLS
+from . import fleet_tools
+from .fleet_tools import FLEET_SYSTEM_NOTE, FLEET_TOOL_NAMES
 from . import radio_tools
 from .kitchen_tools import (
     KITCHEN_ALWAYS_TOOLS, KITCHEN_SYSTEM_NOTE, KITCHEN_TOOLS, _select_kitchen_gated_tools,
@@ -1405,7 +1407,7 @@ def build_system_prompt(
         sms_note=SMS_SYSTEM_NOTE if cellular_ctx is not None else "",
         # Always on: the tables exist unconditionally and the tools report a stale
         # feed honestly when the radio worker is not running.
-        radio_note=RADIO_SYSTEM_NOTE,
+        radio_note=RADIO_SYSTEM_NOTE + FLEET_SYSTEM_NOTE,
     ) + (VOICE_BRIEF_NOTE if voice_brief else "")
 
 
@@ -1454,6 +1456,7 @@ def select_tools(
             + (recipe.recipe_tools if recipe is not None else [])
             + (SMS_TOOLS if cellular_ctx is not None else [])
             + RADIO_TOOLS
+            + fleet_tools.select(user_text, route=False)
         )
     return (
         TOOLS
@@ -1511,6 +1514,9 @@ def select_tools(
         # something' name nothing a keyword list would catch, and it is four read-only
         # schemas.
         + RADIO_TOOLS
+        # Rover fleet console tools: offered when a console is connected or the message is
+        # about the rovers (core/fleet_tools.py).
+        + fleet_tools.select(user_text, route=True)
     )
 
 
@@ -1994,6 +2000,9 @@ def _dispatch_tool_call(
             return json.dumps(obsidian.mcp_client.call_tool(name, arguments))
         except Exception as e:
             return json.dumps({"error": str(e)})
+
+    if name in FLEET_TOOL_NAMES:
+        return fleet_tools.handle(name, arguments)
 
     if name in RADIO_TOOL_NAMES:
         return radio_tools.handle(db_path, name, arguments, tz_name)

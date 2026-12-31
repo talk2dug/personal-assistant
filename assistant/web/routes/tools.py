@@ -76,5 +76,27 @@ async def call_tool(request: Request):
     )
     result = await loop.run_in_executor(None, call)
     # _dispatch_tool_call always returns a JSON string, including for its own error
-    # cases, so it's passed through verbatim rather than re-wrapped.
-    return {"result": result}
+    # cases, so it's passed through verbatim rather than re-wrapped -- except that a
+    # camera frame a tool stashed (fleet_look) rides alongside as "image", for
+    # mcp_bridge.py to hand the CLI as an MCP image block.
+    out = {"result": result}
+    if isinstance(result, str) and '"_image_ref"' in result:
+        out.update(_attach_image(result))
+    return out
+
+
+def _attach_image(result: str) -> dict:
+    import json
+
+    from ...core import fleet_tools
+
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    b64 = fleet_tools.take_image(str(data.pop("_image_ref", "")))
+    if not b64:
+        return {}
+    return {"result": json.dumps(data), "image": {"data": b64, "mimeType": "image/jpeg"}}
